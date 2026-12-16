@@ -1,0 +1,27 @@
+# Compila RITMO-8 en la nube cada vez que subes cambios.
+# El .fwsc aparece en la pestaña "Actions" de GitHub, dentro de la ejecución,
+# en el apartado "Artifacts". Si creas una etiqueta v1, v2... además se
+# publica como "Release".
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    with:
+      sdk: false
+      build: python3 tools/build_fw.py --root fm1open --out build
+      packages: build/*.fwsc
+      test: >-
+        pwsh -NoProfile -File tools/check_packager.ps1 &&
+        gcc -O2 -Wall -Wextra -std=c99 -o /tmp/demo host/demo.c core/rt8_engine.c -lm &&
+        /tmp/demo samples /tmp/demo.wav
