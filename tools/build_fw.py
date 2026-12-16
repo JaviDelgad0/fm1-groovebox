@@ -52,27 +52,20 @@ def run(cmd, cwd=None):
 
 def find_toolchain(base):
     """Busca clang, el enlazador, objcopy y el plugin LTO dentro de la toolchain."""
-    want = {'clang': None, 'ld': None, 'objcopy': None, 'gold': None}
+    # La toolchain de Linux trae una carpeta por CPU: pi32v2/bin/{clang,ld,objcopy,LLVMgold.so}
+    names = {'clang': ('clang',), 'ld': ('ld', 'pi32v2-ld'),
+             'objcopy': ('objcopy', 'llvm-objcopy'), 'gold': ('LLVMgold.so',)}
+    want = {k: None for k in names}
+    candidates = [os.path.join(base, 'pi32v2', 'bin'), os.path.join(base, 'bin')]
     for dirpath, _, files in os.walk(base):
-        for f in files:
-            p = os.path.join(dirpath, f)
-            if f == 'clang' and not want['clang']:
-                want['clang'] = p
-            elif f in ('pi32v2-ld', 'ld.lld') and not want['ld']:
-                want['ld'] = p
-            elif f == 'llvm-objcopy' and not want['objcopy']:
-                want['objcopy'] = p
-            elif f == 'LLVMgold.so' and not want['gold']:
-                want['gold'] = p
-    # Preferimos la variante pi32v2 si hay varias.
-    for dirpath, _, files in os.walk(base):
-        if 'pi32v2' in dirpath and 'clang' in files:
-            d = dirpath
-            want['clang'] = os.path.join(d, 'clang')
-            for k, n in (('ld', 'pi32v2-ld'), ('objcopy', 'llvm-objcopy')):
-                if os.path.exists(os.path.join(d, n)):
-                    want[k] = os.path.join(d, n)
-            break
+        if 'pi32v2' in dirpath.split(os.sep) and os.path.basename(dirpath) == 'bin':
+            candidates.insert(0, dirpath)
+    for d in candidates:
+        for k, options in names.items():
+            for n in options:
+                p = os.path.join(d, n)
+                if not want[k] and os.path.isfile(p):
+                    want[k] = p
     missing = [k for k, v in want.items() if not v]
     if missing:
         print('No encuentro en la toolchain:', ', '.join(missing))
