@@ -7,6 +7,26 @@ los grooveboxes de pasos clásicos, con nombre, interfaz, código y sonidos prop
 Proyecto personal, no comercial. Licencia GPL-3.0-or-later.
 Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 
+## Controles en el FM-1 (v0.1)
+
+| Control | Qué hace |
+|---|---|
+| 16 teclas blancas | Pasos 1-16 de la pista elegida (pulsar = poner/quitar) |
+| 8 primeras teclas negras | Elegir pista y oírla |
+| GLO + tecla negra | Silenciar / activar pista |
+| OCT- / OCT+ | Pista anterior / siguiente |
+| PLAY | Play / stop |
+| REC (mantener) | FILL |
+| Ruedas 1-7 | Parámetros de la pista (página A: SMP TUNE DEC CUT RES LVL DRV) |
+| FX | Cambia a la página B (STRT LEN ATK) |
+| Mantener paso + rueda | Parameter lock en ese paso |
+| Mantener paso + EDIT | Cambia la condición del paso (%, A:B, FILL, 1ST, PRE...) |
+| Mantener paso + LFO | Borra locks y condición del paso |
+| HOME + rueda 1 / 2 / 3 | Tempo / swing / longitud del patrón |
+| Potenciómetro | Volumen general |
+
+En v0.1 el patrón no se guarda al apagar.
+
 ## Estructura
 
 | Carpeta | Qué hay |
@@ -15,6 +35,8 @@ Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 | `host/` | Programa de prueba que toca un patrón y lo guarda en WAV. |
 | `tools/` | `make_kit.py`: genera el kit de 8 sonidos. |
 | `samples/` | El kit generado (32 kHz, mono, 16 bits). |
+| `firmware/` | Lo que se añade o cambia en el firmware oficial: interfaz (`app/rt8/rt8_ui.c`), kit integrado y la línea de audio en `app/board/audio.c`. |
+| `fm1open/` | Kit oficial FM1 Open V14 de M-VAVE, sin modificar. |
 
 ## Probarlo en el Mac
 
@@ -58,9 +80,8 @@ Para regenerar el kit: `python3 tools/make_kit.py samples`.
 
 1. ~~Motor portable + demo en WAV~~
 2. ~~Motor listo para la interrupción de audio (tablas, salida Q23)~~
-3. Preparar el entorno de compilación (Windows en Parallels + compilador JieLi)
-   y compilar el firmware oficial sin cambios, como prueba.
+3. ~~Compilación en la nube con GitHub Actions (toolchain JieLi para Linux)~~
 4. Lectura de samples SEA directamente desde flash, por trozos.
-5. Sustituir el motor de audio por RITMO-8 y la interfaz (`screen.c`) por una
-   propia: pasos, p-locks y condiciones.
+5. ~~v0.1: motor RITMO-8 sonando en el FM-1 con interfaz propia~~ (pendiente de probar en el aparato)
+6. Guardar patrones en la flash.
 6. Reutilizar la web oficial para subir samples.

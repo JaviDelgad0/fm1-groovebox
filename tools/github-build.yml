@@ -19,7 +19,7 @@ jobs:
     uses: zvenson/fm1-build/.github/workflows/build.yml@v1
     with:
       sdk: false
-      build: python3 tools/build_fw.py --root fm1open --out build
+      build: python3 tools/build_fw.py --root fm1open --out build --overlay firmware --engine core --drop app/screen.c
       packages: build/*.fwsc
       test: >-
         pwsh -NoProfile -File tools/check_packager.ps1 &&

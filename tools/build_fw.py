@@ -28,10 +28,14 @@ FLAGS = ['-target', 'pi32v2', '-integrated-as', '-mcpu=r3', '-mfprev1', '-Wunini
          '-femulated-tls', '-Wno-shift-negative-value', '-Wframe-larger-than=2560', '-fms-extensions',
          '-fno-unwind-tables', '-ffunction-sections', '-fdata-sections', '-fmessage-length=0',
          '-cl-single-precision-constant', '-mllvm', '-pi32v2-large-program=true', '-D__GCC_PI32V2__', '-O2']
-INCLUDES = ['sdk/include', 'sdk/include/libc', 'app/synth', 'sdk/config', 'app', 'app/board']
-NO_LTO = {'app/screen.c', 'app/transfer.c', 'app/midi_router.c'}
+INCLUDES = ['sdk/include', 'sdk/include/libc', 'app/synth', 'sdk/config', 'app', 'app/board', 'app/rt8']
+NO_LTO = {'app/screen.c', 'app/transfer.c', 'app/midi_router.c', 'app/rt8/rt8_ui.c'}
 SIZE_OPT = {'app/project.c', 'app/transfer.c', 'app/samples.c', 'app/screen.c', 'app/presets.c',
-            'app/midi_router.c', 'app/fm_factory.c', 'app/fm_library.c'}
+            'app/midi_router.c', 'app/fm_factory.c', 'app/fm_library.c', 'app/rt8/rt8_ui.c',
+            'app/rt8/rt8_kit.c'}
+# Funciones de RITMO-8 que corren dentro de la interrupción de audio.
+AUDIO_FUNCS = re.compile(r'^(rt8_fw_render|rt8_render_q23|rt8_trigger|render_one|voice_tick|voice_start|'
+                         r'soft_clip|umod|recip|norm|eval_cond|run_step|step_duration|rng_next)\b')
 USER_BYTES, UPDATE_FAMILY = 536576, 7
 
 
@@ -77,17 +81,83 @@ def find_toolchain(base):
     return want
 
 
+def check_audio_ram(tc, elf):
+    """Comprueba que el código de audio de RITMO-8 está en RAM y solo llama a RAM."""
+    objdump = os.path.join(os.path.dirname(tc['objcopy']), 'objdump')
+    if not os.path.isfile(objdump):
+        print('AVISO: no hay objdump; no se puede comprobar el código de audio.')
+        return
+    h = subprocess.run([objdump, '-h', elf], capture_output=True, text=True).stdout
+    m = re.search(r'\.ram0_data\s+([0-9a-f]+)\s+([0-9a-f]+)', h)
+    if not m:
+        print('AVISO: no encuentro la sección .ram0_data')
+        return
+    dis = subprocess.run([objdump, '-d', '-j', '.ram0_data', elf], capture_output=True, text=True).stdout
+    funcs, current, bad = {}, None, []
+    for line in dis.splitlines():
+        fm = re.match(r'^([0-9a-f]+) <([^>]+)>:', line)
+        if fm:
+            current = fm.group(2)
+            funcs[current] = []
+            continue
+        if current is not None:
+            funcs[current].append(line)
+    ours = [f for f in funcs if AUDIO_FUNCS.match(f)]
+    print(f'Código de audio de RITMO-8 en RAM: {len(ours)} funciones ({", ".join(sorted(ours))})')
+    for f in ours:
+        for line in funcs[f]:
+            for target, name in re.findall(r'\b(?:0x)?([0-9a-f]{6,8}) <([^>+]+)', line):
+                addr = int(target, 16)
+                # La flash está mapeada en 0x02000000-0x020fffff (ver linker.ld.in).
+                if 0x02000000 <= addr < 0x02200000:
+                    bad.append(f'{f} -> {name} (0x{addr:x})')
+    if not ours:
+        print('AVISO: no he encontrado el código de audio de RITMO-8 en RAM. Muestra:')
+        print('\n'.join(dis.splitlines()[:40]))
+        sys.exit('El motor de audio no está en RAM.')
+    if bad:
+        print('El código de audio llama a funciones fuera de la RAM:')
+        print('\n'.join(sorted(set(bad))))
+        sys.exit('Código de audio inseguro.')
+    print('OK: el código de audio solo usa RAM.')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default='fm1open', help='carpeta del kit FM1 Open')
     ap.add_argument('--out', default='build', help='carpeta de salida')
     ap.add_argument('--toolchain', default=os.environ.get('JIELI_TOOLCHAIN', ''))
     ap.add_argument('--name', default='RITMO8', help='nombre del .fwsc')
+    ap.add_argument('--overlay', help='carpeta cuyo app/ se copia encima del kit (archivos propios)')
+    ap.add_argument('--engine', help='carpeta con rt8_engine.c/.h (se copia a app/rt8/)')
+    ap.add_argument('--drop', action='append', default=[], help='archivo del kit que se quita (p. ej. app/screen.c)')
     a = ap.parse_args()
 
-    root = os.path.abspath(a.root)
-    sdk = os.path.join(root, 'sdk')
     out = os.path.abspath(a.out)
+    shutil.rmtree(out, ignore_errors=True)
+    root = os.path.abspath(a.root)
+    if a.overlay or a.engine or a.drop:
+        # Se trabaja sobre una copia del kit: el original no se toca.
+        src = os.path.join(out, 'src')
+        shutil.copytree(root, src)
+        for rel in a.drop:
+            os.remove(os.path.join(src, rel))
+            print('Quitado:', rel)
+        if a.overlay:
+            for dirpath, _, files in os.walk(os.path.join(a.overlay, 'app')):
+                for f in files:
+                    s_ = os.path.join(dirpath, f)
+                    rel = os.path.relpath(s_, a.overlay)
+                    os.makedirs(os.path.join(src, os.path.dirname(rel)), exist_ok=True)
+                    shutil.copy(s_, os.path.join(src, rel))
+                    print('Propio:', rel)
+        if a.engine:
+            os.makedirs(os.path.join(src, 'app/rt8'), exist_ok=True)
+            for f in ('rt8_engine.c', 'rt8_engine.h'):
+                shutil.copy(os.path.join(a.engine, f), os.path.join(src, 'app/rt8', f))
+                print('Motor:', 'app/rt8/' + f)
+        root = src
+    sdk = os.path.join(root, 'sdk')
     if not a.toolchain or not os.path.isdir(a.toolchain):
         sys.exit('Define JIELI_TOOLCHAIN con la carpeta de la toolchain de JieLi.')
     tc = find_toolchain(a.toolchain)
@@ -109,7 +179,6 @@ def main():
 
     obj_dir = os.path.join(out, 'obj')
     gen_dir = os.path.join(out, 'generated')
-    shutil.rmtree(out, ignore_errors=True)
     os.makedirs(obj_dir)
     os.makedirs(gen_dir)
 
@@ -182,6 +251,8 @@ def main():
         '--undefined=connectivity_wl82_bluetooth_start', '--undefined=audio_app_bluetooth_open',
         '--undefined=bt_get_local_name', '--undefined=bt_get_mac_addr']
     run([tc['ld']] + link, cwd=out)
+
+    check_audio_ram(tc, elf)
 
     with open(elf, 'rb') as f:
         head = f.read(28)

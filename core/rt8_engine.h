@@ -73,7 +73,8 @@ typedef struct {
 } rt8_pattern;
 
 typedef struct {
-    const int16_t *data;
+    const int16_t *data;         /* PCM de 16 bits, o bien...           */
+    const uint8_t *ulaw;         /* ...µ-law de 8 bits (la mitad de sitio) */
     uint32_t       len;          /* en muestras                         */
     uint32_t       sample_rate;  /* frecuencia a la que se grabó         */
 } rt8_sample;
@@ -83,17 +84,22 @@ typedef struct {
     uint8_t  active;
     uint8_t  p[RT8_P_COUNT];     /* parámetros de esta nota (con locks) */
     const int16_t *data;
+    const uint8_t *ulaw;
     float    pos, inc, end;
     float    env, env_att, env_dec;
     uint8_t  env_stage;          /* 0 ataque, 1 caída                   */
     float    a1, a2, a3, k;      /* coeficientes del filtro             */
     float    ic1, ic2;           /* estado del filtro                   */
-    float    gain, drive;
+    float    gain, drive, drive_gain;
 } rt8_voice;
 
 /* En el firmware, el código que corre dentro de la interrupción de audio
  * tiene que vivir en RAM (la flash puede estar ocupada grabando). El SDK
  * del FM-1 define esa sección; en el ordenador estas macros no hacen nada. */
+#if defined(__GCC_PI32V2__) && !defined(RT8_AUDIO_CODE)
+#include "fm1.h"
+#define RT8_AUDIO_CODE FM1_AUDIO_CODE
+#endif
 #ifndef RT8_AUDIO_CODE
 #define RT8_AUDIO_CODE
 #endif
@@ -106,12 +112,19 @@ typedef struct {
     float tab_cut[128];          /* coeficiente g del filtro           */
     float tab_att[128];          /* incremento del ataque por muestra  */
     float tab_dec[128];          /* multiplicador de caída por muestra */
+    int16_t tab_ulaw[256];       /* decodificación µ-law               */
+    float tab_drive[128];        /* compensación de volumen de DRV     */
+    float inv_sr;                /* 1 / sr                              */
+    float step_even, step_odd;   /* duración de pasos pares/impares     */
+    uint16_t timing_tempo;       /* tempo y swing con que se calcularon */
+    uint8_t  timing_swing;
     rt8_pattern pat;
     rt8_sample  slots[RT8_SLOTS];
     rt8_voice   voice[RT8_TRACKS];
 
     uint8_t  playing, fill;
     uint8_t  step;               /* paso actual                         */
+    uint8_t  step_shown;         /* último paso que ha sonado (para la UI) */
     uint32_t loop;               /* vueltas completadas desde play      */
     float    step_clock;         /* muestras que faltan para el paso    */
     uint8_t  last_cond[RT8_TRACKS];
@@ -121,8 +134,14 @@ typedef struct {
 void rt8_init(rt8_engine *e, uint32_t sample_rate);
 void rt8_set_sample(rt8_engine *e, int slot, const int16_t *data,
                     uint32_t len, uint32_t sample_rate);
+void rt8_set_sample_ulaw(rt8_engine *e, int slot, const uint8_t *data,
+                         uint32_t len, uint32_t sample_rate);
+uint8_t rt8_ulaw_encode(int16_t pcm);
 
 void rt8_play(rt8_engine *e);
+/* Recalcula la duración de los pasos. Llamar tras cambiar tempo o swing
+   (desde el bucle de control, nunca desde el audio). */
+void rt8_update_timing(rt8_engine *e);
 void rt8_stop(rt8_engine *e);
 void rt8_set_fill(rt8_engine *e, int on);
 
