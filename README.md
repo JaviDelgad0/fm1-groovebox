@@ -7,7 +7,7 @@ los grooveboxes de pasos clásicos, con nombre, interfaz, código y sonidos prop
 Proyecto personal, no comercial. Licencia GPL-3.0-or-later.
 Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 
-## Controles en el FM-1 (v0.1)
+## Controles en el FM-1 (v0.2)
 
 | Control | Qué hace |
 |---|---|
@@ -17,12 +17,14 @@ Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 | OCT- / OCT+ | Pista anterior / siguiente |
 | PLAY | Play / stop |
 | REC (mantener) | FILL |
-| Ruedas 1-7 | Parámetros de la pista (página A: SMP TUNE DEC CUT RES LVL DRV) |
-| FX | Cambia a la página B (STRT LEN ATK) |
+| SELECT | Mueve el cursor por los 10 parámetros de la pista |
+| PRESETS | Cambia el valor del parámetro seleccionado |
+| ALGORITHM | Acceso directo a TUNE |
+| Knobs 1-4 | Acceso directo a DEC / CUT / RES / LVL |
 | Mantener paso + rueda | Parameter lock en ese paso |
 | Mantener paso + EDIT | Cambia la condición del paso (%, A:B, FILL, 1ST, PRE...) |
 | Mantener paso + LFO | Borra locks y condición del paso |
-| HOME + rueda 1 / 2 / 3 | Tempo / swing / longitud del patrón |
+| HOME + SELECT / ALGORITHM / Knob 1 | Tempo / swing / longitud del patrón |
 | Potenciómetro | Volumen general |
 
 En v0.1 el patrón no se guarda al apagar.

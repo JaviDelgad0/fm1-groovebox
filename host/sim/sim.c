@@ -22,5 +22,5 @@ int main(void){
  /* elegir pista 4 (hat): tecla negra 4 = key 8 */ in.keys=1<<8; tick(5); in.keys=0; tick(40);
  /* mantener paso 3 (key 4) y girar rueda 3 (CUT) y EDIT */ in.keys=1<<4; tick(5); in.encoders[3]=-30; tick(5); in.buttons=1<<EDIT; tick(5); in.buttons=0; tick(40); save("s2.ppm");
  in.keys=0; tick(40);
- /* pagina B */ in.buttons=1<<FX; tick(5); in.buttons=0; tick(40); save("s3.ppm");
+ /* SELECT baja 6 (a CUT) y PRESETS sube */ in.encoders[0]=6; tick(5); in.encoders[6]=-20; tick(40); save("s3.ppm");
  printf("leds:"); for(int i=0;i<41;i++) printf("%d",led[i]); printf("\n"); return 0; }
