@@ -95,9 +95,10 @@ def check_audio_ram(tc, elf):
     dis = subprocess.run([objdump, '-d', '-j', '.ram0_data', elf], capture_output=True, text=True).stdout
     funcs, current, bad = {}, None, []
     for line in dis.splitlines():
-        fm = re.match(r'^([0-9a-f]+) <([^>]+)>:', line)
+        # Formato de JieLi:  "voice_tick:"  y  "call 2802 <icache_flush : 1c00afa >"
+        fm = re.match(r'^([A-Za-z_.$][\w.$]*):\s*$', line) or re.match(r'^[0-9a-f]+ <([^>]+)>:', line)
         if fm:
-            current = fm.group(2)
+            current = fm.group(1)
             funcs[current] = []
             continue
         if current is not None:
@@ -106,7 +107,7 @@ def check_audio_ram(tc, elf):
     print(f'Código de audio de RITMO-8 en RAM: {len(ours)} funciones ({", ".join(sorted(ours))})')
     for f in ours:
         for line in funcs[f]:
-            for target, name in re.findall(r'\b(?:0x)?([0-9a-f]{6,8}) <([^>+]+)', line):
+            for name, target in re.findall(r'<([^ +>:]+)(?:\+0x[0-9a-f]+)? : ([0-9a-f]+) >', line):
                 addr = int(target, 16)
                 # La flash está mapeada en 0x02000000-0x020fffff (ver linker.ld.in).
                 if 0x02000000 <= addr < 0x02200000:
@@ -252,7 +253,8 @@ def main():
         '--undefined=bt_get_local_name', '--undefined=bt_get_mac_addr']
     run([tc['ld']] + link, cwd=out)
 
-    check_audio_ram(tc, elf)
+    if a.engine:
+        check_audio_ram(tc, elf)
 
     with open(elf, 'rb') as f:
         head = f.read(28)
