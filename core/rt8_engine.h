@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * Este archivo es portable: no depende del hardware ni del SDK.
  * El mismo código se compila en el ordenador (para probar y oír
- * resultados en WAV) y, más adelante, dentro del firmware del FM-1.
+ * resultados en WAV) y dentro del firmware del FM-1.
  *
  * Ideas de flujo de trabajo inspiradas en los grooveboxes de pasos
  * clásicos (pistas de samples, parameter locks, trigs condicionales),
@@ -17,20 +17,28 @@
 #include <stdint.h>
 
 #define RT8_TRACKS      8    /* pistas */
-#define RT8_MAX_STEPS   64   /* longitud máxima de patrón */
+#define RT8_MAX_STEPS   64   /* longitud máxima de cada pista */
 #define RT8_MAX_LOCKS   4    /* parameter locks por paso */
 #define RT8_SLOTS       16   /* huecos de sample */
+#define RT8_SPEEDS      7    /* velocidades de pista */
 
 /* Parámetros de cada pista. Todos van de 0 a 127, como en MIDI. */
 typedef enum {
-    RT8_P_SAMPLE = 0, /* qué hueco de sample suena (0..15)            */
+    RT8_P_SAMPLE = 0, /* qué hueco de sample suena                      */
     RT8_P_TUNE,       /* afinación: 64 = original, ±24 semitonos        */
     RT8_P_START,      /* punto de inicio dentro del sample              */
     RT8_P_LENGTH,     /* cuánto del sample suena (127 = entero)         */
-    RT8_P_ATTACK,     /* ataque de la envolvente de volumen             */
-    RT8_P_DECAY,      /* caída de la envolvente (127 = mantener)        */
-    RT8_P_CUTOFF,     /* corte del filtro paso bajo                     */
-    RT8_P_RESO,       /* resonancia del filtro                          */
+    RT8_P_ATTACK,     /* envolvente de volumen: ataque                  */
+    RT8_P_DECAY,      /* ... caída hasta el nivel de sostenimiento      */
+    RT8_P_SUSTAIN,    /* ... nivel de sostenimiento                     */
+    RT8_P_RELEASE,    /* ... extinción al acabar la nota                */
+    RT8_P_GATE,       /* duración de la nota (127 = hasta el final)     */
+    RT8_P_FTYPE,      /* tipo de filtro: 0 paso bajo, 1 banda, 2 alto   */
+    RT8_P_CUTOFF,     /* frecuencia de corte                            */
+    RT8_P_RESO,       /* resonancia                                     */
+    RT8_P_FENV,       /* cantidad de envolvente de filtro (64 = nada)   */
+    RT8_P_FATTACK,    /* envolvente de filtro: ataque                   */
+    RT8_P_FDECAY,     /* envolvente de filtro: caída                    */
     RT8_P_LEVEL,      /* volumen de la pista                            */
     RT8_P_DRIVE,      /* saturación                                     */
     RT8_P_COUNT
@@ -61,15 +69,18 @@ typedef struct {
 
 typedef struct {
     uint8_t  params[RT8_P_COUNT];
-    rt8_step steps[RT8_MAX_STEPS];
+    uint8_t  length;     /* pasos de esta pista (1..64)                 */
+    uint8_t  speed;      /* 0..6 = x1/8 x1/4 x1/2 x3/4 x1 x3/2 x2        */
     uint8_t  mute;
+    uint8_t  reserved;
+    rt8_step steps[RT8_MAX_STEPS];
 } rt8_track;
 
 typedef struct {
     rt8_track tracks[RT8_TRACKS];
-    uint8_t   length;     /* pasos por vuelta (1..64), por defecto 16 */
     uint16_t  tempo_x10;  /* tempo en décimas de BPM: 1200 = 120.0   */
     uint8_t   swing;      /* 50 = recto, hasta 75                     */
+    uint8_t   reserved;
 } rt8_pattern;
 
 typedef struct {
@@ -86,12 +97,26 @@ typedef struct {
     const int16_t *data;
     const uint8_t *ulaw;
     float    pos, inc, end;
-    float    env, env_att, env_dec;
-    uint8_t  env_stage;          /* 0 ataque, 1 caída                   */
-    float    a1, a2, a3, k;      /* coeficientes del filtro             */
-    float    ic1, ic2;           /* estado del filtro                   */
+    /* envolvente de volumen ADSR */
+    float    env, env_att, env_dec, env_sus, env_rel, gate;
+    uint8_t  env_stage;          /* 0 ataque, 1 caída, 2 sostén, 3 extinción */
+    /* envolvente de filtro AD */
+    float    fenv, fenv_att, fenv_dec, fenv_amt;
+    uint8_t  fenv_stage, ftype, ctl;
+    /* filtro */
+    float    a1, a2, a3, k;
+    float    ic1, ic2;
     float    gain, drive, drive_gain;
 } rt8_voice;
+
+/* Estado del secuenciador de cada pista */
+typedef struct {
+    float    clock;              /* muestras que faltan para el paso    */
+    uint32_t loop;               /* vueltas completadas                 */
+    uint8_t  step;               /* próximo paso                        */
+    uint8_t  step_shown;         /* último paso que ha sonado           */
+    uint8_t  last_cond;
+} rt8_seq;
 
 /* En el firmware, el código que corre dentro de la interrupción de audio
  * tiene que vivir en RAM (la flash puede estar ocupada grabando). El SDK
@@ -107,29 +132,29 @@ typedef struct {
 typedef struct {
     uint32_t    sr;              /* frecuencia de salida                */
     /* Tablas precalculadas en rt8_init: así el audio no llama a la
-       librería matemática (que en el FM-1 vive en flash). */
+       librería matemática ni divide (en el FM-1 eso vive en flash). */
     float tab_pitch[49];         /* -24..+24 semitonos                 */
     float tab_cut[128];          /* coeficiente g del filtro           */
     float tab_att[128];          /* incremento del ataque por muestra  */
     float tab_dec[128];          /* multiplicador de caída por muestra */
+    float tab_gate[128];         /* duración de nota, en pasos         */
     int16_t tab_ulaw[256];       /* decodificación µ-law               */
     float tab_drive[128];        /* compensación de volumen de DRV     */
+    float tab_speed[RT8_SPEEDS]; /* duración del paso según velocidad  */
     float inv_sr;                /* 1 / sr                              */
     float step_even, step_odd;   /* duración de pasos pares/impares     */
-    uint16_t timing_tempo;       /* tempo y swing con que se calcularon */
-    uint8_t  timing_swing;
+
     rt8_pattern pat;
     rt8_sample  slots[RT8_SLOTS];
     rt8_voice   voice[RT8_TRACKS];
+    rt8_seq     seq[RT8_TRACKS];
 
     uint8_t  playing, fill;
-    uint8_t  step;               /* paso actual                         */
-    uint8_t  step_shown;         /* último paso que ha sonado (para la UI) */
-    uint32_t loop;               /* vueltas completadas desde play      */
-    float    step_clock;         /* muestras que faltan para el paso    */
-    uint8_t  last_cond[RT8_TRACKS];
     uint32_t rng;
 } rt8_engine;
+
+extern const uint8_t rt8_default_params[RT8_P_COUNT];
+extern const uint8_t rt8_param_max[RT8_P_COUNT];
 
 void rt8_init(rt8_engine *e, uint32_t sample_rate);
 void rt8_set_sample(rt8_engine *e, int slot, const int16_t *data,
@@ -139,11 +164,13 @@ void rt8_set_sample_ulaw(rt8_engine *e, int slot, const uint8_t *data,
 uint8_t rt8_ulaw_encode(int16_t pcm);
 
 void rt8_play(rt8_engine *e);
+void rt8_stop(rt8_engine *e);
+void rt8_set_fill(rt8_engine *e, int on);
 /* Recalcula la duración de los pasos. Llamar tras cambiar tempo o swing
    (desde el bucle de control, nunca desde el audio). */
 void rt8_update_timing(rt8_engine *e);
-void rt8_stop(rt8_engine *e);
-void rt8_set_fill(rt8_engine *e, int on);
+/* Deja valores dentro de rango (p. ej. tras cargar de la flash). */
+void rt8_sanitize(rt8_pattern *p);
 
 /* Edición del patrón */
 void rt8_set_trig(rt8_engine *e, int track, int step, int on);
@@ -165,5 +192,6 @@ RT8_AUDIO_CODE void rt8_render_q23(rt8_engine *e, int32_t *out, int frames);
 
 extern const char *const rt8_param_names[RT8_P_COUNT];
 extern const char *const rt8_cond_names[RT8_C_COUNT];
+extern const char *const rt8_speed_names[RT8_SPEEDS];
 
 #endif

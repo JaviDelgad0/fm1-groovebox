@@ -35,7 +35,7 @@ SIZE_OPT = {'app/project.c', 'app/transfer.c', 'app/samples.c', 'app/screen.c', 
             'app/rt8/rt8_kit.c'}
 # Funciones de RITMO-8 que corren dentro de la interrupción de audio.
 AUDIO_FUNCS = re.compile(r'^(rt8_fw_render|rt8_render_q23|rt8_trigger|render_one|voice_tick|voice_start|'
-                         r'soft_clip|umod|recip|norm|eval_cond|run_step|step_duration|rng_next)\b')
+                         r'soft_clip|umod|recip|norm|eval_cond|run_step|step_duration|rng_next|filter_coeffs|track_step_len)\b')
 USER_BYTES, UPDATE_FAMILY = 536576, 7
 
 

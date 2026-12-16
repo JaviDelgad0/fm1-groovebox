@@ -13,4 +13,8 @@ void fm1_led_set(unsigned key, int on);
 uint32_t fm1_millis(void);
 void fm1_screen_init(void);
 int fm1_screen_blit(unsigned x, unsigned y, unsigned w, unsigned h, const uint16_t *pixels, size_t count);
+uint32_t fm1_flash_size(void);
+int fm1_flash_read(uint32_t offset, void *data, size_t bytes);
+int fm1_flash_write(uint32_t offset, const void *data, size_t bytes);
+int fm1_flash_erase(uint32_t offset);
 #endif

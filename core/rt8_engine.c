@@ -1,32 +1,77 @@
 /*
  * RITMO-8 — motor de groovebox de samples (portable)
  * Licencia: GPL-3.0-or-later
+ *
+ * Regla de oro para el código marcado RT8_AUDIO_CODE (corre dentro de la
+ * interrupción de audio del FM-1): nada de divisiones, librería matemática
+ * ni conversiones raras, porque en el FM-1 eso se hace con funciones de
+ * ayuda que viven en la flash. El script de compilación lo comprueba.
  */
 #include "rt8_engine.h"
 #include <string.h>
 
-
 const char *const rt8_param_names[RT8_P_COUNT] = {
-    "SMP", "TUNE", "STRT", "LEN", "ATK", "DEC", "CUT", "RES", "LVL", "DRV"
+    "SMP", "TUNE", "STRT", "LEN", "ATK", "DEC", "SUS", "REL", "GATE",
+    "FTYP", "CUT", "RES", "FENV", "FATK", "FDEC", "LVL", "DRV"
 };
 const char *const rt8_cond_names[RT8_C_COUNT] = {
     "---", "%", "A:B", "FILL", "!FIL", "1ST", "!1ST", "PRE", "!PRE"
 };
+const char *const rt8_speed_names[RT8_SPEEDS] = {
+    "1/8", "1/4", "1/2", "3/4", "1", "3/2", "2"
+};
 
-static const uint8_t default_params[RT8_P_COUNT] = {
+const uint8_t rt8_default_params[RT8_P_COUNT] = {
     0,    /* SAMPLE */
     64,   /* TUNE: sin transponer */
     0,    /* START */
     127,  /* LENGTH: entero */
     0,    /* ATTACK: inmediato */
-    127,  /* DECAY: mantener mientras dure el sample */
-    127,  /* CUTOFF: filtro abierto */
+    64,   /* DECAY */
+    127,  /* SUSTAIN: lleno (suena el sample entero) */
+    20,   /* RELEASE */
+    127,  /* GATE: hasta el final del sample */
+    0,    /* FTYPE: paso bajo */
+    127,  /* CUTOFF: abierto */
     0,    /* RESO */
+    64,   /* FENV: sin envolvente */
+    0,    /* FATTACK */
+    40,   /* FDECAY */
     100,  /* LEVEL */
     0     /* DRIVE */
 };
+const uint8_t rt8_param_max[RT8_P_COUNT] = {
+    RT8_SLOTS - 1, 127, 127, 127, 127, 127, 127, 127, 127,
+    2, 127, 127, 127, 127, 127, 127, 127
+};
 
 /* ---------- utilidades ---------- */
+
+static int16_t ulaw_decode(uint8_t u);
+
+/* Matemáticas propias: la libc del FM-1 no trae powf/tanf/expf. Solo se usan
+   al arrancar, para rellenar tablas. */
+static float m_exp2(float x)
+{
+    int n = (int)x;
+    if ((float)n > x) n--;                       /* floor */
+    float f = (x - (float)n) * 0.69314718f;
+    float p = 1.0f + f * (1.0f + f * (0.5f + f * (1.0f / 6.0f + f * (1.0f / 24.0f +
+              f * (1.0f / 120.0f + f * (1.0f / 720.0f + f / 5040.0f))))));
+    while (n > 0) { p *= 2.0f; n--; }
+    while (n < 0) { p *= 0.5f; n++; }
+    return p;
+}
+static float m_exp(float x) { return m_exp2(x * 1.44269504f); }
+static float m_tan(float x)                      /* 0 <= x < 1.5 */
+{
+    float x2 = x * x, s = x, c = 1.0f, ts = x, tc = 1.0f;
+    for (int k = 1; k < 10; k++) {
+        ts *= -x2 / (float)((2 * k) * (2 * k + 1)); s += ts;
+        tc *= -x2 / (float)((2 * k - 1) * (2 * k)); c += tc;
+    }
+    return s / c;
+}
 
 RT8_AUDIO_CODE static uint32_t rng_next(rt8_engine *e)
 {
@@ -35,8 +80,6 @@ RT8_AUDIO_CODE static uint32_t rng_next(rt8_engine *e)
     return e->rng = x;
 }
 
-/* En el código de audio no hay divisiones: en el FM-1 se harían con funciones
-   de ayuda que viven en la flash, y el audio solo puede usar código en RAM. */
 RT8_AUDIO_CODE static float norm(uint8_t v) { return (float)v * (1.0f / 127.0f); }
 
 /* Saturación suave cúbica (sin divisiones): lineal cerca de 0, techo en ±1. */
@@ -70,69 +113,50 @@ RT8_AUDIO_CODE static float recip(float x)
     return y;
 }
 
-static int16_t ulaw_decode(uint8_t u);
-
-/* Matemáticas propias: la libc del FM-1 no trae powf/tanf/expf. Solo se usan
-   al arrancar, para rellenar tablas. */
-static float m_exp2(float x)
-{
-    int n = (int)x;
-    if ((float)n > x) n--;                       /* floor */
-    float f = (x - (float)n) * 0.69314718f;
-    float p = 1.0f + f * (1.0f + f * (0.5f + f * (1.0f / 6.0f + f * (1.0f / 24.0f +
-              f * (1.0f / 120.0f + f * (1.0f / 720.0f + f / 5040.0f))))));
-    while (n > 0) { p *= 2.0f; n--; }
-    while (n < 0) { p *= 0.5f; n++; }
-    return p;
-}
-static float m_exp(float x) { return m_exp2(x * 1.44269504f); }
-static float m_tan(float x)                      /* 0 <= x < 1.5 */
-{
-    float x2 = x * x, s = x, c = 1.0f, ts = x, tc = 1.0f;
-    for (int k = 1; k < 10; k++) {
-        ts *= -x2 / (float)((2 * k) * (2 * k + 1)); s += ts;
-        tc *= -x2 / (float)((2 * k - 1) * (2 * k)); c += tc;
-    }
-    return s / c;
-}
-
 /* ---------- inicialización ---------- */
+
+static void default_track(rt8_track *tr, int t)
+{
+    memset(tr, 0, sizeof *tr);
+    memcpy(tr->params, rt8_default_params, RT8_P_COUNT);
+    tr->params[RT8_P_SAMPLE] = (uint8_t)t;
+    tr->length = 16;
+    tr->speed = 4;
+}
 
 void rt8_init(rt8_engine *e, uint32_t sample_rate)
 {
     memset(e, 0, sizeof *e);
     e->sr = sample_rate;
     e->rng = 0x1234567u;
-    e->pat.length = 16;
     e->pat.tempo_x10 = 1200;
     e->pat.swing = 50;
+    for (int t = 0; t < RT8_TRACKS; t++) default_track(&e->pat.tracks[t], t);
 
-    /* Tablas (aquí sí se puede usar la librería matemática). */
+    /* Tablas (aquí sí se puede usar matemática "cara"). */
     for (int i = 0; i < 49; i++)
         e->tab_pitch[i] = m_exp2((float)(i - 24) / 12.0f);
     for (int v = 0; v < 128; v++) {
         float n = (float)v / 127.0f;
-        float fc = 20.0f * m_exp2(n * 9.96578428f);   /* 1000^n */
+        float fc = 20.0f * m_exp2(n * 9.96578428f);   /* 20 Hz .. 20 kHz */
         float fmax = 0.45f * (float)sample_rate;
         if (fc > fmax) fc = fmax;
         e->tab_cut[v] = m_tan(3.14159265f * fc / (float)sample_rate);
         float att_s = 0.0005f + n * n * n * 2.0f;
         e->tab_att[v] = 1.0f / (att_s * (float)sample_rate);
         float dec_s = 0.01f + n * n * n * 4.0f;     /* hasta -60 dB */
-        e->tab_dec[v] = (v >= 127) ? 1.0f
-                       : m_exp(-6.90775528f / (dec_s * (float)sample_rate));
+        e->tab_dec[v] = m_exp(-6.90775528f / (dec_s * (float)sample_rate));
+        e->tab_gate[v] = v >= 127 ? 1e30f : 0.125f * m_exp2(n * 7.0f); /* 1/8..16 pasos */
     }
     for (int i = 0; i < 256; i++) e->tab_ulaw[i] = ulaw_decode((uint8_t)i);
     for (int v = 0; v < 128; v++) {
         float d = 1.0f + norm((uint8_t)v) * 8.0f;     /* misma curva que la voz */
         e->tab_drive[v] = 1.0f / soft_clip(d * 0.5f);
     }
+    static const float speed_mult[RT8_SPEEDS] = {8.0f, 4.0f, 2.0f, 4.0f / 3.0f, 1.0f, 2.0f / 3.0f, 0.5f};
+    for (int i = 0; i < RT8_SPEEDS; i++) e->tab_speed[i] = speed_mult[i];
     e->inv_sr = 1.0f / (float)sample_rate;
     rt8_update_timing(e);
-    for (int t = 0; t < RT8_TRACKS; t++) {
-        memcpy(e->pat.tracks[t].params, default_params, RT8_P_COUNT);
-        e->pat.tracks[t].params[RT8_P_SAMPLE] = (uint8_t)t;
-    }
 }
 
 /* µ-law (G.711): 8 bits por muestra con rango dinámico de unos 14 bits. */
@@ -186,23 +210,49 @@ void rt8_update_timing(rt8_engine *e)
     if (sw > 0.75f) sw = 0.75f;
     e->step_even = base * 2.0f * sw;
     e->step_odd = base * 2.0f * (1.0f - sw);
-    e->timing_tempo = e->pat.tempo_x10;
-    e->timing_swing = e->pat.swing;
 }
 
 void rt8_play(rt8_engine *e)
 {
     rt8_update_timing(e);
+    for (int t = 0; t < RT8_TRACKS; t++) {
+        rt8_seq *s = &e->seq[t];
+        s->clock = 0.0f;
+        s->loop = 0;
+        s->step = 0;
+        s->step_shown = 0;
+        s->last_cond = 0;
+    }
     e->playing = 1;
-    e->step = 0;
-    e->step_shown = 0;
-    e->loop = 0;
-    e->step_clock = 0.0f;
-    memset(e->last_cond, 0, sizeof e->last_cond);
 }
 
 void rt8_stop(rt8_engine *e) { e->playing = 0; }
 void rt8_set_fill(rt8_engine *e, int on) { e->fill = on ? 1 : 0; }
+
+static uint8_t clamp8(int v, int lo, int hi) { return (uint8_t)(v < lo ? lo : v > hi ? hi : v); }
+
+void rt8_sanitize(rt8_pattern *p)
+{
+    p->tempo_x10 = (uint16_t)(p->tempo_x10 < 300 ? 300 : p->tempo_x10 > 3000 ? 3000 : p->tempo_x10);
+    p->swing = clamp8(p->swing, 50, 75);
+    for (int t = 0; t < RT8_TRACKS; t++) {
+        rt8_track *tr = &p->tracks[t];
+        for (int i = 0; i < RT8_P_COUNT; i++) tr->params[i] = clamp8(tr->params[i], 0, rt8_param_max[i]);
+        tr->length = clamp8(tr->length, 1, RT8_MAX_STEPS);
+        tr->speed = clamp8(tr->speed, 0, RT8_SPEEDS - 1);
+        tr->mute = tr->mute ? 1 : 0;
+        for (int s = 0; s < RT8_MAX_STEPS; s++) {
+            rt8_step *st = &tr->steps[s];
+            st->on = st->on ? 1 : 0;
+            if (st->cond >= RT8_C_COUNT) st->cond = RT8_C_NONE;
+            if (st->nlocks > RT8_MAX_LOCKS) st->nlocks = RT8_MAX_LOCKS;
+            for (int i = 0; i < st->nlocks; i++) {
+                if (st->lock_param[i] >= RT8_P_COUNT) { st->nlocks = (uint8_t)i; break; }
+                st->lock_val[i] = clamp8(st->lock_val[i], 0, rt8_param_max[st->lock_param[i]]);
+            }
+        }
+    }
+}
 
 /* ---------- edición ---------- */
 
@@ -231,8 +281,7 @@ int rt8_set_lock(rt8_engine *e, int t, int s, rt8_param p, int v)
 {
     rt8_step *st = get_step(e, t, s);
     if (!st || p >= RT8_P_COUNT) return -1;
-    if (v < 0) v = 0;
-    if (v > 127) v = 127;
+    v = clamp8(v, 0, rt8_param_max[p]);
     for (int i = 0; i < st->nlocks; i++)      /* ¿ya existe? se reemplaza */
         if (st->lock_param[i] == p) { st->lock_val[i] = (uint8_t)v; return 0; }
     if (st->nlocks >= RT8_MAX_LOCKS) return -1;
@@ -250,7 +299,17 @@ void rt8_clear_locks(rt8_engine *e, int t, int s)
 
 /* ---------- voz ---------- */
 
-RT8_AUDIO_CODE static void voice_start(rt8_engine *e, rt8_voice *v, const uint8_t *p)
+RT8_AUDIO_CODE static void filter_coeffs(const rt8_engine *e, rt8_voice *v, int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 127) idx = 127;
+    float g = e->tab_cut[idx];
+    v->a1 = recip(1.0f + g * (g + v->k));
+    v->a2 = g * v->a1;
+    v->a3 = g * v->a2;
+}
+
+RT8_AUDIO_CODE static void voice_start(rt8_engine *e, rt8_voice *v, const uint8_t *p, float step_len)
 {
     int slot = p[RT8_P_SAMPLE] & (RT8_SLOTS - 1);
     const rt8_sample *smp = &e->slots[slot];
@@ -273,20 +332,29 @@ RT8_AUDIO_CODE static void voice_start(rt8_engine *e, rt8_voice *v, const uint8_
     v->end = v->pos + (p[RT8_P_LENGTH] >= 127 ? rest : rest * norm(p[RT8_P_LENGTH]));
     if (v->end <= v->pos + 1.0f) v->end = v->pos + 1.0f;
 
-    /* Envolvente AD. Curva cúbica para tener precisión en valores bajos. */
+    /* Envolvente ADSR de volumen. */
     v->env_att = e->tab_att[p[RT8_P_ATTACK] & 127];
-    v->env_dec = e->tab_dec[p[RT8_P_DECAY] & 127];   /* 127: sin caída */
+    v->env_dec = e->tab_dec[p[RT8_P_DECAY] & 127];
+    v->env_sus = norm(p[RT8_P_SUSTAIN]);
+    v->env_rel = e->tab_dec[p[RT8_P_RELEASE] & 127];
+    v->gate = e->tab_gate[p[RT8_P_GATE] & 127] * step_len;
     v->env = (p[RT8_P_ATTACK] == 0) ? 1.0f : 0.0f;
     v->env_stage = (p[RT8_P_ATTACK] == 0) ? 1 : 0;
 
-    /* Filtro paso bajo de variable de estado (tipo "TPT"). Estable
-       incluso con cambios bruscos, que es lo que hacen los p-locks. */
-    float g = e->tab_cut[p[RT8_P_CUTOFF] & 127];
+    /* Envolvente AD del filtro. */
+    v->fenv_att = e->tab_att[p[RT8_P_FATTACK] & 127];
+    v->fenv_dec = e->tab_dec[p[RT8_P_FDECAY] & 127];
+    v->fenv_amt = (float)((int)p[RT8_P_FENV] - 64);
+    v->fenv = (p[RT8_P_FATTACK] == 0) ? 1.0f : 0.0f;
+    v->fenv_stage = (p[RT8_P_FATTACK] == 0) ? 1 : 0;
+
+    /* Filtro de variable de estado (tipo "TPT"): estable incluso con
+       cambios bruscos, que es lo que hacen los p-locks. */
+    v->ftype = p[RT8_P_FTYPE];
     v->k = 2.0f - 1.95f * norm(p[RT8_P_RESO]);
-    v->a1 = recip(1.0f + g * (g + v->k));
-    v->a2 = g * v->a1;
-    v->a3 = g * v->a2;
+    filter_coeffs(e, v, (int)p[RT8_P_CUTOFF] + (int)(v->fenv_amt * v->fenv));
     v->ic1 = v->ic2 = 0.0f;
+    v->ctl = 0;
 
     float l = norm(p[RT8_P_LEVEL]);
     v->gain = l * l;
@@ -315,27 +383,59 @@ RT8_AUDIO_CODE static float voice_tick(const rt8_engine *e, rt8_voice *v)
     v->pos += v->inc;
     if (v->pos >= v->end) v->active = 0;
 
+    /* envolvente de filtro, a ritmo de control (cada 16 muestras) */
+    if (v->fenv_amt != 0.0f && (++v->ctl & 15) == 0) {
+        if (v->fenv_stage == 0) {
+            v->fenv += v->fenv_att * 16.0f;
+            if (v->fenv >= 1.0f) { v->fenv = 1.0f; v->fenv_stage = 1; }
+        } else {
+            float d = v->fenv_dec;      /* d^16 con 4 multiplicaciones */
+            d *= d; d *= d; d *= d; d *= d;
+            v->fenv *= d;
+        }
+        filter_coeffs(e, v, (int)v->p[RT8_P_CUTOFF] + (int)(v->fenv_amt * v->fenv));
+    }
+
     /* filtro */
     float v3 = x - v->ic2;
     float v1 = v->a1 * v->ic1 + v->a2 * v3;
     float v2 = v->ic2 + v->a2 * v->ic1 + v->a3 * v3;
     v->ic1 = 2.0f * v1 - v->ic1;
     v->ic2 = 2.0f * v2 - v->ic2;
-    float y = v2;
+    float y = v->ftype == 0 ? v2 : v->ftype == 1 ? v1 : x - v->k * v1 - v2;
 
     /* saturación */
     if (v->drive > 1.0f)
         y = soft_clip(y * v->drive * 0.5f) * v->drive_gain;
 
-    /* envolvente */
-    if (v->env_stage == 0) {
+    /* envolvente ADSR */
+    if (v->env_stage < 3) {
+        v->gate -= 1.0f;
+        if (v->gate <= 0.0f) v->env_stage = 3;
+    }
+    switch (v->env_stage) {
+    case 0:
         v->env += v->env_att;
         if (v->env >= 1.0f) { v->env = 1.0f; v->env_stage = 1; }
-    } else {
-        v->env *= v->env_dec;
-        if (v->env < 0.0001f) v->active = 0;
+        break;
+    case 1:
+        v->env = v->env_sus + (v->env - v->env_sus) * v->env_dec;
+        if (v->env - v->env_sus < 0.0005f) { v->env = v->env_sus; v->env_stage = 2; }
+        break;
+    case 2:
+        v->env = v->env_sus;
+        break;
+    default:
+        v->env *= v->env_rel;
+        break;
     }
+    if (v->env_stage >= 1 && v->env < 0.0001f) v->active = 0;
     return y * v->env * v->gain;
+}
+
+RT8_AUDIO_CODE static float track_step_len(const rt8_engine *e, int t)
+{
+    return e->step_even * e->tab_speed[e->pat.tracks[t].speed < RT8_SPEEDS ? e->pat.tracks[t].speed : 4];
 }
 
 RT8_AUDIO_CODE void rt8_trigger(rt8_engine *e, int t, const rt8_step *st)
@@ -347,18 +447,18 @@ RT8_AUDIO_CODE void rt8_trigger(rt8_engine *e, int t, const rt8_step *st)
         for (int i = 0; i < st->nlocks && i < RT8_MAX_LOCKS; i++)
             if (st->lock_param[i] < RT8_P_COUNT)
                 p[st->lock_param[i]] = st->lock_val[i];
-    voice_start(e, &e->voice[t], p);
+    voice_start(e, &e->voice[t], p, track_step_len(e, t));
 }
 
 /* ---------- secuenciador ---------- */
 
-RT8_AUDIO_CODE static int eval_cond(rt8_engine *e, int t, const rt8_step *st)
+RT8_AUDIO_CODE static int eval_cond(rt8_engine *e, rt8_seq *s, const rt8_step *st)
 {
     int r;
     switch (st->cond) {
     case RT8_C_NONE:      return 1;
-    case RT8_C_PRE:       return e->last_cond[t];
-    case RT8_C_NOT_PRE:   return !e->last_cond[t];
+    case RT8_C_PRE:       return s->last_cond;
+    case RT8_C_NOT_PRE:   return !s->last_cond;
     case RT8_C_PROB: {
         int pct = st->cond_a ? st->cond_a : 50;
         r = (int)(((rng_next(e) >> 16) * 100u) >> 16) < pct;
@@ -368,47 +468,47 @@ RT8_AUDIO_CODE static int eval_cond(rt8_engine *e, int t, const rt8_step *st)
         int b = st->cond_b ? st->cond_b : 1;
         int a = st->cond_a ? st->cond_a : 1;
         if (a > b) a = b;
-        r = (int)umod(e->loop, (uint32_t)b) == a - 1;
+        r = (int)umod(s->loop, (uint32_t)b) == a - 1;
         break;
     }
     case RT8_C_FILL:      r = e->fill; break;
     case RT8_C_NOT_FILL:  r = !e->fill; break;
-    case RT8_C_FIRST:     r = e->loop == 0; break;
-    case RT8_C_NOT_FIRST: r = e->loop != 0; break;
+    case RT8_C_FIRST:     r = s->loop == 0; break;
+    case RT8_C_NOT_FIRST: r = s->loop != 0; break;
     default:              return 1;
     }
-    e->last_cond[t] = (uint8_t)r;
+    s->last_cond = (uint8_t)r;
     return r;
 }
 
-RT8_AUDIO_CODE static float step_duration(const rt8_engine *e, int step)
+/* Cada pista avanza con su propio reloj: longitud y velocidad propias. */
+RT8_AUDIO_CODE static void run_step(rt8_engine *e, int t)
 {
-    return (step & 1) ? e->step_odd : e->step_even;
-}
+    const rt8_track *tr = &e->pat.tracks[t];
+    rt8_seq *s = &e->seq[t];
+    int step = s->step;
+    int len = tr->length;
+    if (len < 1 || len > RT8_MAX_STEPS) len = 16;
+    if (step >= len) step = 0;
+    s->step_shown = (uint8_t)step;
 
-RT8_AUDIO_CODE static void run_step(rt8_engine *e)
-{
-    int s = e->step;
-    e->step_shown = (uint8_t)s;
-    for (int t = 0; t < RT8_TRACKS; t++) {
-        const rt8_track *tr = &e->pat.tracks[t];
-        const rt8_step *st = &tr->steps[s];
-        if (!st->on) continue;
-        if (!eval_cond(e, t, st)) continue;
-        if (tr->mute) continue;
+    const rt8_step *st = &tr->steps[step];
+    if (st->on && eval_cond(e, s, st) && !tr->mute)
         rt8_trigger(e, t, st);
-    }
-    e->step_clock += step_duration(e, s);
-    int len = e->pat.length ? e->pat.length : 16;
-    if (len > RT8_MAX_STEPS) len = RT8_MAX_STEPS;
-    if (++e->step >= len) { e->step = 0; e->loop++; }
+
+    float mult = e->tab_speed[tr->speed < RT8_SPEEDS ? tr->speed : 4];
+    s->clock += ((step & 1) ? e->step_odd : e->step_even) * mult;
+    if (++step >= len) { step = 0; s->loop++; }
+    s->step = (uint8_t)step;
 }
 
 RT8_AUDIO_CODE static float render_one(rt8_engine *e)
 {
     if (e->playing) {
-        e->step_clock -= 1.0f;
-        while (e->step_clock <= 0.0f) run_step(e);
+        for (int t = 0; t < RT8_TRACKS; t++) {
+            e->seq[t].clock -= 1.0f;
+            while (e->seq[t].clock <= 0.0f) run_step(e, t);
+        }
     }
     float mix = 0.0f;
     for (int t = 0; t < RT8_TRACKS; t++) mix += voice_tick(e, &e->voice[t]);

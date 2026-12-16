@@ -103,6 +103,7 @@ int main(int argc, char **argv)
        y algunos golpes con probabilidad. */
     pattern(&e, 3, "xxxxxxxxxxxxxxxx");
     e.pat.tracks[3].params[RT8_P_DECAY] = 40;
+    e.pat.tracks[3].params[RT8_P_SUSTAIN] = 0;
     for (int s = 0; s < 16; s++) {
         rt8_set_lock(&e, 3, s, RT8_P_CUTOFF, 70 + (s * 37) % 57);
         rt8_set_lock(&e, 3, s, RT8_P_LEVEL, (s % 4 == 2) ? 105 : 70);
@@ -112,6 +113,7 @@ int main(int argc, char **argv)
     /* Pista 5: hat abierto en el contratiempo. */
     pattern(&e, 4, "..x...x...x...x.");
     e.pat.tracks[4].params[RT8_P_DECAY] = 60;
+    e.pat.tracks[4].params[RT8_P_SUSTAIN] = 0;
     e.pat.tracks[4].params[RT8_P_LEVEL] = 80;
 
     /* Pista 6: tom convertido en línea de bajo con p-locks de afinación
@@ -156,6 +158,6 @@ int main(int argc, char **argv)
         done += n;
     }
     save_wav(out, buf, total);
-    printf("Guardado %s (%.1f s, %u vueltas)\n", out, (float)total / SR, e.loop);
+    printf("Guardado %s (%.1f s, %u vueltas)\n", out, (float)total / SR, e.seq[0].loop);
     return 0;
 }

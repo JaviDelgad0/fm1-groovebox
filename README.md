@@ -7,27 +7,34 @@ los grooveboxes de pasos clásicos, con nombre, interfaz, código y sonidos prop
 Proyecto personal, no comercial. Licencia GPL-3.0-or-later.
 Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 
-## Controles en el FM-1 (v0.2)
+## Controles en el FM-1 (v0.3)
 
 | Control | Qué hace |
 |---|---|
-| 16 teclas blancas | Pasos 1-16 de la pista elegida (pulsar = poner/quitar) |
+| 16 teclas blancas | Pasos de la página visible (pulsar = poner/quitar) |
+| SEQ | Siguiente página de pasos (1-16, 17-32...) si la pista es larga |
 | 8 primeras teclas negras | Elegir pista y oírla |
 | GLO + tecla negra | Silenciar / activar pista |
 | OCT- / OCT+ | Pista anterior / siguiente |
 | PLAY | Play / stop |
 | REC (mantener) | FILL |
-| SELECT | Mueve el cursor por los 10 parámetros de la pista |
+| SELECT | Mueve el cursor por los 17 parámetros (página 1: sample y volumen; página 2: filtro) |
 | PRESETS | Cambia el valor del parámetro seleccionado |
 | ALGORITHM | Acceso directo a TUNE |
 | Knobs 1-4 | Acceso directo a DEC / CUT / RES / LVL |
 | Mantener paso + rueda | Parameter lock en ese paso |
 | Mantener paso + EDIT | Cambia la condición del paso (%, A:B, FILL, 1ST, PRE...) |
 | Mantener paso + LFO | Borra locks y condición del paso |
-| HOME + SELECT / ALGORITHM / Knob 1 | Tempo / swing / longitud del patrón |
+| HOME + SELECT / ALGORITHM | Tempo / swing |
+| HOME + Knob 1 / Knob 2 | Longitud (1-64) / velocidad (x1/8 ... x2) de la pista |
+| SAVE | Guardar ya (con el patrón parado) |
 | Potenciómetro | Volumen general |
 
-En v0.1 el patrón no se guarda al apagar.
+El patrón se guarda solo en la flash cuando está parado y llevas 2,5 s sin tocar nada.
+
+Parámetros por pista: SMP, TUNE, STRT, LEN, LVL · envolvente ADSR (ATK, DEC, SUS, REL)
+y GATE (duración de la nota) · filtro FTYP (LP/BP/HP), CUT, RES · envolvente de filtro
+(FENV, FATK, FDEC) · DRV. Todos se pueden bloquear por paso (p-locks).
 
 ## Estructura
 
@@ -85,5 +92,8 @@ Para regenerar el kit: `python3 tools/make_kit.py samples`.
 3. ~~Compilación en la nube con GitHub Actions (toolchain JieLi para Linux)~~
 4. Lectura de samples SEA directamente desde flash, por trozos.
 5. ~~v0.1: motor RITMO-8 sonando en el FM-1 con interfaz propia~~ (pendiente de probar en el aparato)
-6. Guardar patrones en la flash.
+6. ~~v0.3: guardado, ADSR, envolvente y tipos de filtro, longitud y velocidad por pista~~
+7. v0.4: pistas melódicas (nota por paso) y grabación en vivo.
+8. v0.5: motores de síntesis por pista.
+9. v0.6: efectos (bitcrush, overdrive, delay, reverb, compresor con sidechain, filtro DJ).
 6. Reutilizar la web oficial para subir samples.
