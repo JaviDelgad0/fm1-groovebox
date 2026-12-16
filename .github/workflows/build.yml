@@ -21,7 +21,4 @@ jobs:
       sdk: false
       build: python3 tools/build_fw.py --root fm1open --out build --overlay firmware --engine core --drop app/screen.c
       packages: build/*.fwsc
-      test: >-
-        pwsh -NoProfile -File tools/check_packager.ps1 &&
-        gcc -O2 -Wall -Wextra -std=c99 -o /tmp/demo host/demo.c core/rt8_engine.c -lm &&
-        /tmp/demo samples /tmp/demo.wav
+      test: bash tools/run_tests.sh
