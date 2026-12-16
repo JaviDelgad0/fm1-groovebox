@@ -197,7 +197,9 @@ def create(app, resources, output, user_bytes, product):
         raise ValueError("Identidad de actualización FM1 no válida.")
     if (not app or len(app) > FLASH_LIMIT - USER_SIZE - BT_SIZE - MINIMUM_VM - AREA - APP_DATA - 383 - 64
             or user_bytes != USER_SIZE):
-        raise ValueError("La aplicación no cabe en la memoria del FM1.")
+        limit = FLASH_LIMIT - USER_SIZE - BT_SIZE - MINIMUM_VM - AREA - APP_DATA - 383 - 64
+        raise ValueError(f"La aplicación no cabe en la memoria del FM1: {len(app)} bytes, "
+                         f"máximo {limit} (sobran {len(app) - limit}).")
     image_size = round_up(AREA + APP_DATA + len(app) + 383 + 64, 4096)
     user_at = FLASH_LIMIT - USER_SIZE
     vm_end = user_at - BT_SIZE

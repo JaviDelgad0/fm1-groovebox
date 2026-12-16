@@ -273,7 +273,9 @@ def main():
     layout = fm1_package.create(bytes(image), os.path.join(sdk, 'tools/pack'), fwsc, USER_BYTES, product)
     with open(os.path.join(out, 'app.bin'), 'wb') as f:
         f.write(image)
+    limit = 0xFF000 - 536576 - 4096 - 32768 - 0x4000 - 0x120 - 383 - 64
     print(f'Listo: {fwsc}  ({os.path.getsize(fwsc)} bytes)')
+    print(f'Flash: aplicación {len(image)} de {limit} bytes ({100 * len(image) // limit} %), libres {limit - len(image)}')
     print('Memoria:', layout)
 
 
