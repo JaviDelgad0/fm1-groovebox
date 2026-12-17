@@ -72,7 +72,7 @@ typedef struct {
     uint8_t  length;     /* pasos de esta pista (1..64)                 */
     uint8_t  speed;      /* 0..6 = x1/8 x1/4 x1/2 x3/4 x1 x3/2 x2        */
     uint8_t  mute;
-    uint8_t  reserved;
+    uint8_t  solo;
     rt8_step steps[RT8_MAX_STEPS];
 } rt8_track;
 
@@ -150,6 +150,7 @@ typedef struct {
     rt8_seq     seq[RT8_TRACKS];
 
     uint8_t  playing, fill;
+    uint8_t  solo_any;           /* alguna pista en solo (lo pone la UI) */
     uint32_t rng;
 } rt8_engine;
 

@@ -241,6 +241,7 @@ void rt8_sanitize(rt8_pattern *p)
         tr->length = clamp8(tr->length, 1, RT8_MAX_STEPS);
         tr->speed = clamp8(tr->speed, 0, RT8_SPEEDS - 1);
         tr->mute = tr->mute ? 1 : 0;
+        tr->solo = tr->solo ? 1 : 0;
         for (int s = 0; s < RT8_MAX_STEPS; s++) {
             rt8_step *st = &tr->steps[s];
             st->on = st->on ? 1 : 0;
@@ -493,7 +494,7 @@ RT8_AUDIO_CODE static void run_step(rt8_engine *e, int t)
     s->step_shown = (uint8_t)step;
 
     const rt8_step *st = &tr->steps[step];
-    if (st->on && eval_cond(e, s, st) && !tr->mute)
+    if (st->on && eval_cond(e, s, st) && !tr->mute && (!e->solo_any || tr->solo))
         rt8_trigger(e, t, st);
 
     float mult = e->tab_speed[tr->speed < RT8_SPEEDS ? tr->speed : 4];

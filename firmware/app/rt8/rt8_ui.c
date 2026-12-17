@@ -2,26 +2,31 @@
  *
  * RITMO-8 — interfaz en el FM-1 (sustituye a app/screen.c del firmware oficial).
  * La fuente de 5x7 procede de app/screen.c de FM1 Open (GPL-3.0 con la misma
- * excepción de enlace).
+ * excepción de enlace). La forma de repartir los controles (páginas por botón,
+ * capas al mantener, 4 diales en pantalla) sigue la idea de Felucca y SLOOP.
  *
- * Controles (v0.1):
- *   16 teclas blancas ......... pasos de la página visible (tocar = poner/quitar)
- *   SEQ ....................... siguiente página de pasos (1-16, 17-32...)
- *   8 primeras teclas negras .. elegir pista y oírla
- *   GLO + tecla negra ......... silenciar/activar pista
- *   OCT- / OCT+ ............... pista anterior / siguiente
- *   PLAY ...................... play / stop
- *   REC (mantener) ............ FILL
- *   SELECT .................... mueve el cursor por los parámetros
- *   PRESETS ................... cambia el valor del parámetro elegido
- *   ALGORITHM / K1-K4 ......... acceso directo a TUNE / DEC CUT RES LVL
- *   mantener paso + ruedas .... parameter lock en ese paso
- *   mantener paso + EDIT ...... cambia la condición del paso
- *   mantener paso + LFO ....... borra locks y condición del paso
- *   HOME + SELECT / ALGO ...... tempo / swing
- *   HOME + K1 / K2 ............ longitud / velocidad de la pista
- *   SAVE ...................... guardar ya (además se guarda solo al parar)
- *   potenciómetro ............. volumen general
+ * Ruedas fijas
+ *   ALGORITHM ....... pista            PRESETS ....... sample de la pista
+ *   SELECT .......... tempo            KNOB 1-4 ...... los 4 diales de la página
+ * Páginas (pulsar: abre; volver a pulsar: siguiente página)
+ *   HOME  PRINCIPAL (TUNE CUT DEC LVL) · RELOJ (BPM SWING PASOS VEL)
+ *   EDIT  SAMPLE (SMP STRT LEN TUNE)   · PISTA (PASOS VEL DRV LVL)
+ *   ENV   VOLUMEN (ATK DEC SUS REL)    · FILTRO ENV (FENV FATK FDEC GATE)
+ *   FX    FILTRO (FTYP CUT RES DRV)
+ *   GLO   MEZCLA 1-4 · MEZCLA 5-8 (niveles de pista)
+ * Pasos (modo PASOS)
+ *   tecla blanca .............. poner / quitar paso de la página visible
+ *   mantener paso + KNOB 1-4 .. parameter lock de la página abierta
+ *   mantener paso + SELECT/OCT  condición del paso
+ *   mantener paso + EDIT ...... borrar locks y condición
+ *   OCT- / OCT+ ............... página de pasos anterior / siguiente
+ *   teclas negras 1-8 ......... elegir pista y oírla
+ * Modo TECLADO (SEQ cambia de modo)
+ *   las 27 teclas tocan la pista elegida; OCT- / OCT+ = octava
+ *   REC armado + PLAY ......... grabación en vivo, cuantizada al paso
+ * Capa GLO (mantener)
+ *   blancas 1-8 silencio · 9-15 solo · 16 FILL
+ * PLAY play/stop · REC armar grabación · SAVE guardar (se guarda solo al parar)
  */
 #include "instrument.h"
 #include "fm1.h"
@@ -35,9 +40,10 @@
 enum { OCT_DOWN, OCT_UP, FX, SCL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC };
 #define BUTTON(b) (1U << (b))
 
-/* Teclas: 27 notas (F3..G5). Las 16 blancas son los pasos; las negras, pistas. */
+/* Teclas: 27 notas (F3..G5). Las 16 blancas son los pasos. */
 static const uint8_t white_keys[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const uint8_t black_keys[8] = {1, 3, 5, 8, 10, 13, 15, 17};
+enum { KEY_LOWEST_NOTE = 53 };      /* F3 */
 
 /* Colores RGB565 */
 enum { BG = 0x0000, PANEL = 0x18e3, TEXT = 0xef5d, DIM = 0x738e, ACCENT = 0x07ff,
@@ -47,19 +53,26 @@ static const uint16_t track_color[8] = {0xfba5, 0xff06, 0x07bf, 0x3c9f, 0x4eae, 
 /* Ruedas físicas del FM-1 (índice en fm1_controls.encoders) */
 enum { ENC_SELECT = 0, ENC_ALGO = 1, ENC_K1 = 2, ENC_K2 = 3, ENC_K3 = 4, ENC_K4 = 5, ENC_PRESETS = 6 };
 
-/* Lista de parámetros por la que se mueve SELECT (dos columnas de 5). */
-/* Página 1: sample y envolvente de volumen. Página 2: filtro y color. */
-static const uint8_t param_list[RT8_P_COUNT] = {
-    RT8_P_SAMPLE, RT8_P_TUNE, RT8_P_START, RT8_P_LENGTH, RT8_P_LEVEL,
-    RT8_P_ATTACK, RT8_P_DECAY, RT8_P_SUSTAIN, RT8_P_RELEASE, RT8_P_GATE,
-    RT8_P_FTYPE, RT8_P_CUTOFF, RT8_P_RESO, RT8_P_FENV, RT8_P_DRIVE,
-    RT8_P_FATTACK, RT8_P_FDECAY};
-/* Accesos directos: rueda -> parámetro (255 = sin acceso directo). */
-static const uint8_t direct_param[7] = {255, RT8_P_TUNE, RT8_P_DECAY, RT8_P_CUTOFF, RT8_P_RESO, RT8_P_LEVEL, 255};
-static const char *const direct_tag[RT8_P_COUNT] = {
-    [RT8_P_TUNE] = "AL", [RT8_P_DECAY] = "K1", [RT8_P_CUTOFF] = "K2", [RT8_P_RESO] = "K3", [RT8_P_LEVEL] = "K4"};
+/* Parámetros "de pista" que no son del sonido */
+enum { X_BPM = 100, X_SWING, X_STEPS, X_SPEED, X_MIX = 110 /* + pista */ };
 
-/* Condiciones que se recorren con EDIT */
+struct page { const char *name; uint8_t p[4]; };
+static const struct page pages[] = {
+    {"PRINCIPAL",  {RT8_P_TUNE, RT8_P_CUTOFF, RT8_P_DECAY, RT8_P_LEVEL}},
+    {"RELOJ",      {X_BPM, X_SWING, X_STEPS, X_SPEED}},
+    {"SAMPLE",     {RT8_P_SAMPLE, RT8_P_START, RT8_P_LENGTH, RT8_P_TUNE}},
+    {"PISTA",      {X_STEPS, X_SPEED, RT8_P_DRIVE, RT8_P_LEVEL}},
+    {"ENV VOLUMEN", {RT8_P_ATTACK, RT8_P_DECAY, RT8_P_SUSTAIN, RT8_P_RELEASE}},
+    {"ENV FILTRO", {RT8_P_FENV, RT8_P_FATTACK, RT8_P_FDECAY, RT8_P_GATE}},
+    {"FILTRO",     {RT8_P_FTYPE, RT8_P_CUTOFF, RT8_P_RESO, RT8_P_DRIVE}},
+    {"MEZCLA 1-4", {X_MIX + 0, X_MIX + 1, X_MIX + 2, X_MIX + 3}},
+    {"MEZCLA 5-8", {X_MIX + 4, X_MIX + 5, X_MIX + 6, X_MIX + 7}},
+};
+static const struct { uint8_t button, first, count; } groups[] = {
+    {HOME, 0, 2}, {EDIT, 2, 2}, {ENV, 4, 2}, {FX, 6, 1}, {GLO, 7, 2}};
+#define N_GROUPS (sizeof groups / sizeof groups[0])
+
+/* Condiciones que se recorren con SELECT / OCT manteniendo un paso */
 static const uint8_t cond_presets[][3] = {
     {RT8_C_NONE, 0, 0}, {RT8_C_PROB, 50, 0}, {RT8_C_PROB, 25, 0}, {RT8_C_PROB, 75, 0},
     {RT8_C_RATIO, 1, 2}, {RT8_C_RATIO, 2, 2}, {RT8_C_RATIO, 1, 4}, {RT8_C_RATIO, 4, 4},
@@ -71,7 +84,9 @@ static const uint8_t cond_presets[][3] = {
 static rt8_engine eng;
 static volatile uint8_t engine_ready;
 
-static unsigned track, cursor, step_page, held_step = 255, held_used, last_param = 255;
+static unsigned track, page_now, step_page, held_step = 255, held_used, touched_dial = 255;
+static unsigned keys_mode, rec_armed, glo_down, glo_used;
+static int octave;
 static uint32_t prev_keys, prev_buttons, frame_ms, led_cache[2];
 static unsigned dirty, shown_playing = 2;
 static uint8_t shown_steps[RT8_TRACKS];
@@ -241,7 +256,10 @@ static void number(char *out, int v)
     *out = 0;
 }
 
-/* ---------- escena ---------- */
+/* ---------- valores de los diales ---------- */
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
 
 static unsigned step_value(unsigned t, unsigned s, unsigned p, unsigned *locked)
 {
@@ -252,24 +270,91 @@ static unsigned step_value(unsigned t, unsigned s, unsigned p, unsigned *locked)
     return eng.pat.tracks[t].params[p];
 }
 
-static void param_text(unsigned p, unsigned v, char *out)
+/* Valor actual, máximo y si está bloqueado en el paso mantenido. */
+static int dial_value(unsigned code, int *max, unsigned *locked)
 {
-    if (p == RT8_P_SAMPLE) {
-        const char *n = rt8_kit[v % RT8_KIT_SIZE].name;
-        strcpy(out, n);
-    } else if (p == RT8_P_TUNE) {
-        int st = (int)v - 64;
-        if (st > 24) st = 24;
-        if (st < -24) st = -24;
+    const rt8_track *tr = &eng.pat.tracks[track];
+    *locked = 0;
+    if (code < RT8_P_COUNT) {
+        *max = code == RT8_P_SAMPLE ? RT8_KIT_SIZE - 1 : rt8_param_max[code];
+        return held_step < RT8_MAX_STEPS ? (int)step_value(track, held_step, code, locked) : tr->params[code];
+    }
+    switch (code) {
+    case X_BPM:   *max = 300; return eng.pat.tempo_x10 / 10;
+    case X_SWING: *max = 75; return eng.pat.swing;
+    case X_STEPS: *max = RT8_MAX_STEPS; return tr->length;
+    case X_SPEED: *max = RT8_SPEEDS - 1; return tr->speed;
+    default:
+        *max = 127;
+        return eng.pat.tracks[(code - X_MIX) & 7].params[RT8_P_LEVEL];
+    }
+}
+
+static const char *dial_label(unsigned code, char *buf)
+{
+    if (code < RT8_P_COUNT) return rt8_param_names[code];
+    switch (code) {
+    case X_BPM: return "BPM";
+    case X_SWING: return "SWG";
+    case X_STEPS: return "PASOS";
+    case X_SPEED: return "VEL";
+    default: strcpy(buf, "PISTA"); buf[5] = (char)('1' + ((code - X_MIX) & 7)); buf[6] = 0; return buf;
+    }
+}
+
+static void value_text(unsigned code, int v, char *out)
+{
+    if (code == RT8_P_SAMPLE) {
+        strcpy(out, rt8_kit[v % RT8_KIT_SIZE].name);
+    } else if (code == RT8_P_TUNE || code == RT8_P_FENV) {
+        int st = v - 64;
+        if (code == RT8_P_TUNE) st = clampi(st, -24, 24);
         if (st > 0) { out[0] = '+'; number(out + 1, st); } else number(out, st);
-    } else if (p == RT8_P_FTYPE) {
+    } else if (code == RT8_P_FTYPE) {
         strcpy(out, v == 0 ? "LP" : v == 1 ? "BP" : "HP");
-    } else if (p == RT8_P_FENV) {
-        int a = (int)v - 64;
-        if (a > 0) { out[0] = '+'; number(out + 1, a); } else number(out, a);
-    } else if (p == RT8_P_GATE && v >= 127) {
+    } else if (code == RT8_P_GATE && v >= 127) {
         strcpy(out, "INF");
-    } else number(out, (int)v);
+    } else if (code == X_SPEED) {
+        out[0] = 'X'; strcpy(out + 1, rt8_speed_names[v % RT8_SPEEDS]);
+    } else if (code == X_SWING) {
+        number(out, v); strcat(out, "%");
+    } else number(out, v);
+}
+
+/* Cambia un dial. Con un paso mantenido, los parámetros de sonido se
+   bloquean en ese paso (p-lock); los de pista no admiten lock. */
+static void edit_dial(unsigned code, int d)
+{
+    rt8_track *tr = &eng.pat.tracks[track];
+    if (code < RT8_P_COUNT) {
+        int max = code == RT8_P_SAMPLE ? RT8_KIT_SIZE - 1 : rt8_param_max[code];
+        if (held_step < RT8_MAX_STEPS) {
+            unsigned locked;
+            int v = clampi((int)step_value(track, held_step, code, &locked) + d, 0, max);
+            ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)held_step, 1);
+                        rt8_set_lock(&eng, (int)track, (int)held_step, (rt8_param)code, v));
+            held_used = 1;
+        } else {
+            tr->params[code] = (uint8_t)clampi((int)tr->params[code] + d, 0, max);
+        }
+        return;
+    }
+    switch (code) {
+    case X_BPM:
+        eng.pat.tempo_x10 = (uint16_t)clampi((int)eng.pat.tempo_x10 + d * 10, 300, 3000);
+        ENGINE_EDIT(rt8_update_timing(&eng));
+        break;
+    case X_SWING:
+        eng.pat.swing = (uint8_t)clampi((int)eng.pat.swing + d, 50, 75);
+        ENGINE_EDIT(rt8_update_timing(&eng));
+        break;
+    case X_STEPS: tr->length = (uint8_t)clampi((int)tr->length + d, 1, RT8_MAX_STEPS); break;
+    case X_SPEED: tr->speed = (uint8_t)clampi((int)tr->speed + d, 0, RT8_SPEEDS - 1); break;
+    default: {
+        uint8_t *l = &eng.pat.tracks[(code - X_MIX) & 7].params[RT8_P_LEVEL];
+        *l = (uint8_t)clampi((int)*l + d, 0, 127);
+    }
+    }
 }
 
 static void cond_text(const rt8_step *st, char *out)
@@ -282,35 +367,68 @@ static void cond_text(const rt8_step *st, char *out)
     }
 }
 
+static void cycle_cond(int d)
+{
+    rt8_step *st = &eng.pat.tracks[track].steps[held_step];
+    int cur = 0;
+    for (unsigned i = 0; i < N_COND; ++i)
+        if (cond_presets[i][0] == st->cond && cond_presets[i][1] == st->cond_a && cond_presets[i][2] == st->cond_b)
+            cur = (int)i;
+    cur = (cur + d % (int)N_COND + (int)N_COND) % (int)N_COND;
+    ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)held_step, 1);
+                rt8_set_cond(&eng, (int)track, (int)held_step, (rt8_cond)cond_presets[cur][0],
+                             cond_presets[cur][1], cond_presets[cur][2]));
+    held_used = 1;
+}
+
+static void update_solo(void)
+{
+    unsigned any = 0;
+    for (unsigned t = 0; t < RT8_TRACKS; ++t) any |= eng.pat.tracks[t].solo;
+    eng.solo_any = (uint8_t)any;
+}
+
+/* ---------- escena ---------- */
+
 static void scene(void)
 {
-    char buf[24];
+    char buf[24], lab[8];
     const rt8_pattern *pat = &eng.pat;
+    const rt8_track *cur = &pat->tracks[track];
     unsigned base = step_page * 16;
 
-    /* Cabecera */
+    /* Cabecera: página, modo, tempo, transporte */
     fill(0, 0, 240, 22, PANEL);
-    text(6, 4, "RITMO-8", 2, ACCENT);
-    number(buf, pat->tempo_x10 / 10);
-    unsigned n = (unsigned)strlen(buf);
-    buf[n] = '.'; number(buf + n + 1, pat->tempo_x10 % 10);
-    text(150, 8, buf, 1, TEXT);
-    if (eng.playing) fill(222, 6, 10, 10, GREEN); else fill(222, 6, 10, 10, DIM);
-    if (eng.fill) text(186, 8, "FILL", 1, AMBER);
     if (notice) {
         fill(0, 0, 240, 22, AMBER);
         text(6, 8, notice, 1, BG);
+    } else {
+        const char *gname = "HOME";
+        for (unsigned g = 0; g < N_GROUPS; ++g)
+            if (page_now >= groups[g].first && page_now < groups[g].first + groups[g].count)
+                gname = groups[g].button == EDIT ? "EDIT" : groups[g].button == ENV ? "ENV" :
+                        groups[g].button == FX ? "FX" : groups[g].button == GLO ? "GLO" : "HOME";
+        text(4, 4, gname, 1, DIM);
+        text(4, 13, pages[page_now].name, 1, ACCENT);
+        if (glo_down) text(84, 8, "CAPA GLO", 1, AMBER);
+        else if (keys_mode) text(84, 8, rec_armed ? "TECLADO REC" : "TECLADO", 1, rec_armed ? RED : GREEN);
+        else if (rec_armed) text(84, 8, "REC", 1, RED);
+        number(buf, pat->tempo_x10 / 10);
+        text(168, 8, buf, 1, TEXT);
+        if (eng.fill) text(150, 8, "F", 1, AMBER);
+        fill(222, 6, 10, 10, eng.playing ? GREEN : DIM);
     }
 
-    /* Rejilla: 8 pistas x 16 pasos */
+    /* Rejilla: 8 pistas x 16 pasos de la página visible */
     for (unsigned t = 0; t < RT8_TRACKS; ++t) {
         int y = 26 + (int)t * 12;
         const rt8_track *tr = &pat->tracks[t];
-        uint16_t c = tr->mute ? DIM : track_color[t];
-        if (t == track) fill(0, y - 1, 30, 11, c);
+        uint16_t c = tr->mute || (eng.solo_any && !tr->solo) ? DIM : track_color[t];
         const char *nm = rt8_kit[tr->params[RT8_P_SAMPLE] % RT8_KIT_SIZE].name;
+        if (t == track) fill(0, y - 1, 30, 11, c);
         buf[0] = (char)('1' + t); buf[1] = ' '; buf[2] = nm[0]; buf[3] = nm[0] ? nm[1] : 0; buf[4] = 0;
         text(3, y + 1, buf, 1, t == track ? BG : c);
+        if (tr->solo) fill(27, y, 3, 9, AMBER);
         for (unsigned s = 0; s < 16; ++s) {
             int x = 32 + (int)s * 13;
             unsigned abs = base + s;
@@ -318,63 +436,66 @@ static void scene(void)
             uint16_t cell = abs >= tr->length ? BG : st->on ? c : PANEL;
             if (eng.playing && abs == eng.seq[t].step_shown && abs < tr->length) fill(x - 1, y - 1, 13, 11, WHITE);
             fill(x, y, 11, 9, cell);
-            if (st->on && st->nlocks) fill(x + 4, y + 3, 3, 3, BG);
-            if (st->on && st->cond) fill(x, y, 3, 3, AMBER);
+            if (st->on && st->nlocks && abs < tr->length) fill(x + 4, y + 3, 3, 3, BG);
+            if (st->on && st->cond && abs < tr->length) fill(x, y, 3, 3, AMBER);
+            if (abs == held_step && t == track) fill(x + 3, y + 7, 5, 2, AMBER);
         }
     }
 
     /* Línea de información */
-    int y = 126;
+    int y = 125;
     fill(0, y - 2, 240, 1, PANEL);
-    if (held_step < RT8_MAX_STEPS) {
-        const rt8_step *st = &pat->tracks[track].steps[held_step];
+    if (glo_down) {
+        text(4, y + 2, "1-8 SILENCIO  9-15 SOLO  16 FILL", 1, AMBER);
+    } else if (held_step < RT8_MAX_STEPS) {
+        const rt8_step *st = &cur->steps[held_step];
         strcpy(buf, "PASO ");
         number(buf + 5, (int)held_step + 1);
-        text(6, y + 2, buf, 1, AMBER);
-        cond_text(st, buf);
-        text(70, y + 2, "COND", 1, DIM);
-        text(100, y + 2, buf, 1, AMBER);
+        text(4, y + 2, buf, 1, AMBER);
+        cond_text(st, lab);
+        strcpy(buf, "COND ");
+        strcat(buf, lab);
+        text(64, y + 2, buf, 1, AMBER);
         strcpy(buf, "LOCKS ");
         number(buf + 6, st->nlocks);
-        text(160, y + 2, buf, 1, DIM);
+        text(170, y + 2, buf, 1, DIM);
     } else {
-        const rt8_track *tr = &pat->tracks[track];
         strcpy(buf, "PISTA ");
         number(buf + 6, (int)track + 1);
-        text(6, y + 2, buf, 1, track_color[track]);
-        strcpy(buf, "LEN ");
-        number(buf + 4, tr->length);
-        strcat(buf, " X");
-        strcat(buf, rt8_speed_names[tr->speed]);
-        text(70, y + 2, buf, 1, DIM);
-        strcpy(buf, "PAG ");
-        number(buf + 4, (int)step_page + 1);
-        strcat(buf, "/");
-        number(buf + strlen(buf), (tr->length + 15) / 16);
+        text(4, y + 2, buf, 1, track_color[track]);
+        text(56, y + 2, rt8_kit[cur->params[RT8_P_SAMPLE] % RT8_KIT_SIZE].name, 1, TEXT);
+        if (keys_mode) {
+            strcpy(buf, "OCT ");
+            if (octave > 0) strcat(buf, "+");
+            number(buf + strlen(buf), octave);
+        } else {
+            strcpy(buf, "PAG ");
+            number(buf + 4, (int)step_page + 1);
+            strcat(buf, "/");
+            number(buf + strlen(buf), (cur->length + 15) / 16);
+        }
         text(186, y + 2, buf, 1, DIM);
     }
 
-    /* 10 parámetros por página, en dos columnas. SELECT mueve el cursor. */
-    unsigned first = cursor < 10 ? 0 : 10;
-    for (unsigned i = first; i < RT8_P_COUNT && i < first + 10; ++i) {
-        unsigned p = param_list[i];
-        unsigned j = i - first;
-        int px = j < 5 ? 0 : 120, py = 142 + (int)(j % 5) * 19;
-        unsigned locked = 0;
-        unsigned v = held_step < RT8_MAX_STEPS ? step_value(track, held_step, p, &locked) : pat->tracks[track].params[p];
-        uint16_t c = locked ? AMBER : TEXT;
-        if (i == cursor) {
-            fill(px + 1, py - 3, 118, 18, PANEL);
-            fill(px + 1, py - 3, 3, 18, ACCENT);
-            if (!locked) c = ACCENT;
-        }
-        text(px + 7, py, rt8_param_names[p], 1, c);
-        param_text(p, v, buf);
-        text(px + 40, py, buf, 1, c);
-        if (direct_tag[p]) text(px + 100, py, direct_tag[p], 1, DIM);
-        unsigned max = p == RT8_P_SAMPLE ? RT8_KIT_SIZE - 1 : rt8_param_max[p];
-        fill(px + 7, py + 9, 90, 2, 0x2945);
-        fill(px + 7, py + 9, (int)(90 * v / (max ? max : 1)), 2, c);
+    /* Los 4 diales de la página abierta (KNOB 1-4) */
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned code = pages[page_now].p[i];
+        int x = 2 + (int)i * 60, yy = 142;
+        int max;
+        unsigned locked;
+        int v = dial_value(code, &max, &locked);
+        uint16_t c = locked ? AMBER : i == touched_dial ? ACCENT : TEXT;
+        fill(x, yy, 56, 96, PANEL);
+        fill(x, yy, 56, 3, code >= X_MIX ? track_color[(code - X_MIX) & 7] : c);
+        buf[0] = 'K'; buf[1] = (char)('1' + i); buf[2] = 0;
+        text(x + 4, yy + 8, buf, 1, DIM);
+        text(x + 4, yy + 22, dial_label(code, lab), 1, c);
+        value_text(code, v, buf);
+        text(x + 4, yy + 40, buf, strlen(buf) <= 4 ? 2 : 1, c);
+        /* barra vertical de valor */
+        int h = max > 0 ? 34 * (v < 0 ? 0 : v) / max : 0;
+        fill(x + 4, yy + 58, 48, 34, BG);
+        fill(x + 4, yy + 92 - h, 48, h, c);
     }
 }
 
@@ -393,15 +514,27 @@ static void leds(void)
 {
     uint32_t notes = 0, buttons = 0;
     const rt8_track *tr = &eng.pat.tracks[track];
-    for (unsigned s = 0; s < 16; ++s) {
-        unsigned abs = step_page * 16 + s;
-        unsigned on = abs < tr->length && tr->steps[abs].on;
-        if (eng.playing && abs == eng.seq[track].step_shown) on = !on;
-        if (on) notes |= 1U << white_keys[s];
+    if (glo_down) {
+        for (unsigned t = 0; t < 8; ++t) {
+            if (!eng.pat.tracks[t].mute) notes |= 1U << white_keys[t];
+            if (t < 7 && eng.pat.tracks[t].solo) notes |= 1U << white_keys[8 + t];
+        }
+        if (eng.fill) notes |= 1U << white_keys[15];
+    } else if (!keys_mode) {
+        for (unsigned s = 0; s < 16; ++s) {
+            unsigned abs = step_page * 16 + s;
+            unsigned on = abs < tr->length && tr->steps[abs].on;
+            if (eng.playing && abs == eng.seq[track].step_shown) on = !on;
+            if (on) notes |= 1U << white_keys[s];
+        }
+        notes |= 1U << black_keys[track];
     }
-    notes |= 1U << black_keys[track];
     if (eng.playing) buttons |= BUTTON(PLAY);
-    if (eng.fill) buttons |= BUTTON(REC);
+    if (rec_armed) buttons |= BUTTON(REC);
+    if (keys_mode) buttons |= BUTTON(SEQ);
+    for (unsigned g = 0; g < N_GROUPS; ++g)
+        if (page_now >= groups[g].first && page_now < groups[g].first + groups[g].count)
+            buttons |= BUTTON(groups[g].button);
     if (notes != led_cache[0]) {
         for (unsigned k = 0; k < 27; ++k)
             if (((notes ^ led_cache[0]) >> k) & 1U) fm1_led_set(14 + k, (int)((notes >> k) & 1U));
@@ -430,105 +563,138 @@ static void demo_pattern(void)
     eng.pat.tracks[4].params[RT8_P_LEVEL] = 80;
 }
 
+/* ---------- teclado y grabación en vivo ---------- */
+
+static void play_key(unsigned key)
+{
+    int note = KEY_LOWEST_NOTE + (int)key + 12 * octave;
+    int tune = clampi(64 + note - 60, 40, 88);          /* C4 = afinación original */
+    rt8_step tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.nlocks = 1;
+    tmp.lock_param[0] = RT8_P_TUNE;
+    tmp.lock_val[0] = (uint8_t)tune;
+    ENGINE_EDIT(rt8_trigger(&eng, (int)track, &tmp));
+    if (rec_armed && eng.playing) {
+        /* Cuantiza al paso más cercano: el que acaba de sonar o el siguiente. */
+        const rt8_seq *s = &eng.seq[track];
+        float len = eng.step_even * eng.tab_speed[eng.pat.tracks[track].speed % RT8_SPEEDS];
+        unsigned target = s->clock < len * 0.5f ? s->step : s->step_shown;
+        if (target >= eng.pat.tracks[track].length) target = 0;
+        ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)target, 1);
+                    rt8_set_lock(&eng, (int)track, (int)target, RT8_P_TUNE, tune));
+    }
+}
+
 /* ---------- entradas ---------- */
 
-static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
-
-static void edit_param(unsigned p, int delta)
+static void open_group(unsigned button)
 {
-    int max = p == RT8_P_SAMPLE ? RT8_KIT_SIZE - 1 : rt8_param_max[p];
-    last_param = p;
-    for (unsigned i = 0; i < RT8_P_COUNT; ++i)      /* el cursor sigue a lo que tocas */
-        if (param_list[i] == p) cursor = i;
-    if (held_step < RT8_MAX_STEPS) {
-        unsigned locked;
-        int v = clampi((int)step_value(track, held_step, p, &locked) + delta, 0, max);
-        ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)held_step, 1);
-                    rt8_set_lock(&eng, (int)track, (int)held_step, (rt8_param)p, v));
-        held_used = 1;
-    } else {
-        uint8_t *slot = &eng.pat.tracks[track].params[p];
-        *slot = (uint8_t)clampi((int)*slot + delta, 0, max);
+    for (unsigned g = 0; g < N_GROUPS; ++g) {
+        if (groups[g].button != button) continue;
+        unsigned first = groups[g].first, n = groups[g].count;
+        if (page_now >= first && page_now < first + n) page_now = first + (page_now - first + 1) % n;
+        else page_now = first;
+        touched_dial = 255;
     }
 }
 
 static void apply(const struct fm1_controls *c)
 {
-    uint32_t pressed = c->buttons & ~prev_buttons;
+    uint32_t pressed = c->buttons & ~prev_buttons, released = prev_buttons & ~c->buttons;
     uint32_t key_down = c->keys & ~prev_keys, key_up = prev_keys & ~c->keys;
+    rt8_track *tr = &eng.pat.tracks[track];
+
+    /* Capa GLO (mantener): silencios, solos y FILL. Pulsar y soltar sin
+       tocar nada abre las páginas de mezcla. */
+    if (pressed & BUTTON(GLO)) { glo_down = 1; glo_used = 0; }
+    if (glo_down) {
+        for (unsigned k = 0; k < 16; ++k) {
+            if (!(key_down & (1U << white_keys[k]))) continue;
+            glo_used = 1;
+            if (k < 8) eng.pat.tracks[k].mute ^= 1;
+            else if (k < 15) { eng.pat.tracks[k - 8].solo ^= 1; update_solo(); }
+        }
+        unsigned fill_on = (c->keys & (1U << white_keys[15])) != 0;
+        if (fill_on != eng.fill) ENGINE_EDIT(rt8_set_fill(&eng, (int)fill_on));
+        if (released & BUTTON(GLO)) {
+            glo_down = 0;
+            if (eng.fill) ENGINE_EDIT(rt8_set_fill(&eng, 0));
+            if (!glo_used) open_group(GLO);
+        }
+    }
 
     if (pressed & BUTTON(PLAY)) {
         if (eng.playing) ENGINE_EDIT(rt8_stop(&eng));
         else ENGINE_EDIT(rt8_play(&eng));
     }
-    unsigned fill_on = (c->buttons & BUTTON(REC)) != 0;
-    if (fill_on != eng.fill) ENGINE_EDIT(rt8_set_fill(&eng, (int)fill_on));
-    if (pressed & BUTTON(OCT_DOWN)) track = (track + 7) % 8;
-    if (pressed & BUTTON(OCT_UP)) track = (track + 1) % 8;
-    unsigned pages = (eng.pat.tracks[track].length + 15) / 16;
-    if (pressed & BUTTON(SEQ)) step_page = (step_page + 1) % pages;
-    if (step_page >= pages) step_page = 0;
+    if (pressed & BUTTON(REC)) rec_armed ^= 1;
+    if (pressed & BUTTON(SEQ)) { keys_mode ^= 1; held_step = 255; }
+    if (pressed & (BUTTON(LFO) | BUTTON(SCL) | BUTTON(ARP))) show_notice("PROXIMAMENTE", 900);
     if (pressed & BUTTON(SAVE)) {
         if (eng.playing) show_notice("PARA (STOP) PARA GUARDAR", 1500);
         else { show_notice(save_pattern() ? "ERROR AL GUARDAR" : "GUARDADO", 1200); save_pending = 0; }
     }
 
-    for (unsigned t = 0; t < 8; ++t)
-        if (key_down & (1U << black_keys[t])) {
-            if (c->buttons & BUTTON(GLO)) eng.pat.tracks[t].mute ^= 1;
-            else { track = t; ENGINE_EDIT(rt8_trigger(&eng, (int)t, 0)); }
+    /* Con un paso mantenido, EDIT borra y OCT cambia la condición. */
+    if (held_step < RT8_MAX_STEPS) {
+        if (pressed & BUTTON(EDIT)) {
+            ENGINE_EDIT(rt8_clear_locks(&eng, (int)track, (int)held_step);
+                        rt8_set_cond(&eng, (int)track, (int)held_step, RT8_C_NONE, 0, 0));
+            held_used = 1;
         }
+        if (pressed & BUTTON(OCT_DOWN)) cycle_cond(-1);
+        if (pressed & BUTTON(OCT_UP)) cycle_cond(1);
+    } else {
+        if (pressed & BUTTON(HOME)) open_group(HOME);
+        if (pressed & BUTTON(EDIT)) open_group(EDIT);
+        if (pressed & BUTTON(ENV)) open_group(ENV);
+        if (pressed & BUTTON(FX)) open_group(FX);
+        unsigned pages_n = (tr->length + 15) / 16;
+        if (keys_mode) {
+            if (pressed & BUTTON(OCT_DOWN)) octave = clampi(octave - 1, -2, 2);
+            if (pressed & BUTTON(OCT_UP)) octave = clampi(octave + 1, -2, 2);
+        } else {
+            if (pressed & BUTTON(OCT_DOWN)) step_page = (step_page + pages_n - 1) % pages_n;
+            if (pressed & BUTTON(OCT_UP)) step_page = (step_page + 1) % pages_n;
+        }
+        if (step_page >= pages_n) step_page = 0;
+    }
 
-    for (unsigned k = 0; k < 16; ++k) {
-        uint32_t bit = 1U << white_keys[k];
-        unsigned s = step_page * 16 + k;
-        if (s >= eng.pat.tracks[track].length) continue;
-        if ((key_down & bit) && held_step == 255) { held_step = s; held_used = 0; }
-        if ((key_up & bit) && held_step == s) {
-            if (!held_used) {
-                rt8_step *st = &eng.pat.tracks[track].steps[s];
-                ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)s, !st->on));
+    /* Teclas */
+    if (!glo_down) {
+        if (keys_mode) {
+            for (unsigned k = 0; k < 27; ++k)
+                if (key_down & (1U << k)) play_key(k);
+        } else {
+            for (unsigned t = 0; t < 8; ++t)
+                if (key_down & (1U << black_keys[t])) { track = t; ENGINE_EDIT(rt8_trigger(&eng, (int)t, 0)); }
+            for (unsigned k = 0; k < 16; ++k) {
+                uint32_t bit = 1U << white_keys[k];
+                unsigned s = step_page * 16 + k;
+                if (s >= tr->length) continue;
+                if ((key_down & bit) && held_step == 255) { held_step = s; held_used = 0; }
+                if ((key_up & bit) && held_step == s) {
+                    if (!held_used) ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)s, !tr->steps[s].on));
+                    held_step = 255;
+                }
             }
-            held_step = 255;
         }
     }
 
-    if (held_step < RT8_MAX_STEPS && (pressed & BUTTON(EDIT))) {
-        rt8_step *st = &eng.pat.tracks[track].steps[held_step];
-        unsigned cur = 0;
-        for (unsigned i = 0; i < N_COND; ++i)
-            if (cond_presets[i][0] == st->cond && cond_presets[i][1] == st->cond_a && cond_presets[i][2] == st->cond_b)
-                cur = i;
-        cur = (cur + 1) % N_COND;
-        ENGINE_EDIT(rt8_set_trig(&eng, (int)track, (int)held_step, 1);
-                    rt8_set_cond(&eng, (int)track, (int)held_step, (rt8_cond)cond_presets[cur][0],
-                                 cond_presets[cur][1], cond_presets[cur][2]));
-        held_used = 1;
+    /* Ruedas */
+    int d;
+    if ((d = c->encoders[ENC_ALGO]) != 0 && held_step == 255) {
+        track = (unsigned)clampi((int)track + d, 0, RT8_TRACKS - 1);
+        step_page = 0;
     }
-    if (held_step < RT8_MAX_STEPS && (pressed & BUTTON(LFO))) {
-        ENGINE_EDIT(rt8_clear_locks(&eng, (int)track, (int)held_step);
-                    rt8_set_cond(&eng, (int)track, (int)held_step, RT8_C_NONE, 0, 0));
-        held_used = 1;
+    if ((d = c->encoders[ENC_PRESETS]) != 0) edit_dial(RT8_P_SAMPLE, d);
+    if ((d = c->encoders[ENC_SELECT]) != 0) {
+        if (held_step < RT8_MAX_STEPS) cycle_cond(d > 0 ? 1 : -1);
+        else edit_dial(X_BPM, d);
     }
-
-    for (unsigned i = 0; i < 7; ++i) {
-        int d = c->encoders[i];
-        if (!d) continue;
-        if (c->buttons & BUTTON(HOME)) {
-            if (i == ENC_SELECT) eng.pat.tempo_x10 = (uint16_t)clampi((int)eng.pat.tempo_x10 + d * 10, 300, 3000);
-            if (i == ENC_ALGO) eng.pat.swing = (uint8_t)clampi((int)eng.pat.swing + d, 50, 75);
-            if (i == ENC_SELECT || i == ENC_ALGO) ENGINE_EDIT(rt8_update_timing(&eng));
-            rt8_track *tr = &eng.pat.tracks[track];
-            if (i == ENC_K1) tr->length = (uint8_t)clampi((int)tr->length + d, 1, RT8_MAX_STEPS);
-            if (i == ENC_K2) tr->speed = (uint8_t)clampi((int)tr->speed + d, 0, RT8_SPEEDS - 1);
-        } else if (i == ENC_SELECT) {
-            cursor = (unsigned)clampi((int)cursor + d, 0, RT8_P_COUNT - 1);
-        } else if (i == ENC_PRESETS) {
-            edit_param(param_list[cursor], d);
-        } else if (direct_param[i] < RT8_P_COUNT) {
-            edit_param(direct_param[i], d);
-        }
-    }
+    for (unsigned i = 0; i < 4; ++i)
+        if ((d = c->encoders[ENC_K1 + i]) != 0) { edit_dial(pages[page_now].p[i], d); touched_dial = i; }
 }
 
 /* ---------- puntos de entrada que llama el firmware ---------- */
@@ -539,6 +705,7 @@ void groove_screen_init(void)
     for (unsigned i = 0; i < RT8_KIT_SIZE; ++i)
         rt8_set_sample_ulaw(&eng, (int)i, rt8_kit[i].ulaw, rt8_kit[i].len, RT8_KIT_RATE);
     if (load_pattern()) demo_pattern();   /* sin guardado válido: patrón de demo */
+    update_solo();
     rt8_update_timing(&eng);
     engine_ready = 1;
 

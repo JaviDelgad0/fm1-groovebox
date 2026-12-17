@@ -7,34 +7,51 @@ los grooveboxes de pasos clásicos, con nombre, interfaz, código y sonidos prop
 Proyecto personal, no comercial. Licencia GPL-3.0-or-later.
 Los samples del kit se generan por síntesis con `tools/make_kit.py` (CC0).
 
-## Controles en el FM-1 (v0.3)
+## Controles en el FM-1 (v0.4)
+
+La idea, como en Felucca y SLOOP: unas ruedas fijas, botones que abren páginas,
+y los **4 knobs editan siempre los 4 diales que ves abajo en la pantalla**.
+
+**Ruedas fijas**
 
 | Control | Qué hace |
 |---|---|
-| 16 teclas blancas | Pasos de la página visible (pulsar = poner/quitar) |
-| SEQ | Siguiente página de pasos (1-16, 17-32...) si la pista es larga |
-| 8 primeras teclas negras | Elegir pista y oírla |
-| GLO + tecla negra | Silenciar / activar pista |
-| OCT- / OCT+ | Pista anterior / siguiente |
-| PLAY | Play / stop |
-| REC (mantener) | FILL |
-| SELECT | Mueve el cursor por los 17 parámetros (página 1: sample y volumen; página 2: filtro) |
-| PRESETS | Cambia el valor del parámetro seleccionado |
-| ALGORITHM | Acceso directo a TUNE |
-| Knobs 1-4 | Acceso directo a DEC / CUT / RES / LVL |
-| Mantener paso + rueda | Parameter lock en ese paso |
-| Mantener paso + EDIT | Cambia la condición del paso (%, A:B, FILL, 1ST, PRE...) |
-| Mantener paso + LFO | Borra locks y condición del paso |
-| HOME + SELECT / ALGORITHM | Tempo / swing |
-| HOME + Knob 1 / Knob 2 | Longitud (1-64) / velocidad (x1/8 ... x2) de la pista |
-| SAVE | Guardar ya (con el patrón parado) |
+| ALGORITHM | Elegir pista (1-8) |
+| PRESETS | Sample de la pista |
+| SELECT | Tempo |
+| Knobs 1-4 | Los 4 diales de la página abierta |
 | Potenciómetro | Volumen general |
 
-El patrón se guarda solo en la flash cuando está parado y llevas 2,5 s sin tocar nada.
+**Páginas** (pulsar abre; volver a pulsar pasa a la siguiente)
 
-Parámetros por pista: SMP, TUNE, STRT, LEN, LVL · envolvente ADSR (ATK, DEC, SUS, REL)
-y GATE (duración de la nota) · filtro FTYP (LP/BP/HP), CUT, RES · envolvente de filtro
-(FENV, FATK, FDEC) · DRV. Todos se pueden bloquear por paso (p-locks).
+| Botón | Páginas y diales |
+|---|---|
+| HOME | PRINCIPAL (TUNE · CUT · DEC · LVL) → RELOJ (BPM · SWING · PASOS · VEL) |
+| EDIT | SAMPLE (SMP · STRT · LEN · TUNE) → PISTA (PASOS · VEL · DRV · LVL) |
+| ENV | ENV VOLUMEN (ATK · DEC · SUS · REL) → ENV FILTRO (FENV · FATK · FDEC · GATE) |
+| FX | FILTRO (FTYP · CUT · RES · DRV) |
+| GLO (pulsar y soltar) | MEZCLA 1-4 → MEZCLA 5-8 (niveles) |
+
+**Pasos** (modo PASOS)
+
+| Acción | Qué hace |
+|---|---|
+| Tecla blanca | Poner / quitar paso en la página visible |
+| Mantener paso + Knobs 1-4 | Parameter lock de los diales de la página abierta |
+| Mantener paso + SELECT u OCT-/OCT+ | Cambiar la condición del paso (%, A:B, FILL, 1ST, PRE...) |
+| Mantener paso + EDIT | Borrar locks y condición |
+| OCT- / OCT+ | Página de pasos anterior / siguiente (pistas de más de 16 pasos) |
+| Teclas negras 1-8 | Elegir pista y oírla |
+
+**Modo TECLADO** (SEQ cambia entre PASOS y TECLADO): las 27 teclas tocan la pista
+elegida con su nota (C4 = sin transponer) y OCT-/OCT+ cambian de octava. Con **REC**
+armado y el patrón sonando, lo que tocas se graba en el paso más cercano con su nota.
+
+**Capa GLO** (mantener GLO): teclas blancas 1-8 silencian pistas, 9-15 ponen en solo
+las pistas 1-7, la 16 es FILL mientras la mantienes.
+
+**PLAY** play/stop · **REC** armar grabación · **SAVE** guardar ya. El patrón también
+se guarda solo cuando está parado y llevas 2,5 s sin tocar nada.
 
 ## Estructura
 
@@ -93,7 +110,7 @@ Para regenerar el kit: `python3 tools/make_kit.py samples`.
 4. Lectura de samples SEA directamente desde flash, por trozos.
 5. ~~v0.1: motor RITMO-8 sonando en el FM-1 con interfaz propia~~ (pendiente de probar en el aparato)
 6. ~~v0.3: guardado, ADSR, envolvente y tipos de filtro, longitud y velocidad por pista~~
-7. v0.4: pistas melódicas (nota por paso) y grabación en vivo.
+7. ~~v0.4: controles por páginas, pistas melódicas (nota por paso), grabación en vivo, silencio y solo~~
 8. v0.5: motores de síntesis por pista.
 9. v0.6: efectos (bitcrush, overdrive, delay, reverb, compresor con sidechain, filtro DJ).
 6. Reutilizar la web oficial para subir samples.
